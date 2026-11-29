@@ -6,14 +6,13 @@ import imgui.flag.ImGuiConfigFlags;
 import imgui.gl3.ImGuiImplGl3;
 import imgui.glfw.ImGuiImplGlfw;
 import imgui.internal.ImGuiContext;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL30;
 import wiki.ica.xiaomiao.mcluaide.McLuaIdeMod;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.Queue;
 
@@ -24,41 +23,10 @@ public final class ImGuiIdeRuntime {
     private static ImGuiImplGl3 renderer;
     private static imgui.ImFont editorFont;
     private static boolean failed;
+    private static boolean fontFallback;
+    private static boolean fontsVerified;
     private static final Queue<Runnable> afterFrame = new ArrayDeque<>();
     private ImGuiIdeRuntime() { }
-
-    private static final String[] CJK_FONTS = {"C:/Windows/Fonts/msyh.ttc", "C:/Windows/Fonts/YuGothR.ttc", "C:/Windows/Fonts/meiryo.ttc",
-            "C:/Windows/Fonts/simsun.ttc", "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
-            "/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", "/System/Library/Fonts/PingFang.ttc", "/System/Library/Fonts/Hiragino Sans GB.ttc"};
-    private static final String[] MONO_FONTS = {"C:/Windows/Fonts/consola.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", "/System/Library/Fonts/Menlo.ttc"};
-    // Symbols, arrows, punctuation, Korean and anything the main fonts lack; each is merged only if installed.
-    private static final String[] FALLBACK_FONTS = {"C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/malgun.ttf", "C:/Windows/Fonts/segoeui.ttf",
-            "C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
-            "/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/System/Library/Fonts/Apple Symbols.ttf"};
-
-    // Glyph ranges are explicit: the atlas is built up front, so every listed glyph is guaranteed to render.
-    private static final short[] MAIN_RANGES = {0x20, 0x24f, 0x370, 0x4ff, 0x2000, 0x2bff, 0x3000, 0x30ff, 0x3400, (short) 0x9fff, (short) 0xff00, (short) 0xffef, 0};
-    private static final short[] MONO_RANGES = {0x20, 0x24f, 0x370, 0x4ff, 0x2000, 0x2bff, 0};
-    private static final short[] CJK_RANGES = {0x3000, 0x30ff, 0x3400, (short) 0x9fff, (short) 0xff00, (short) 0xffef, 0};
-    // Fallback fonts fill what the main fonts lack: accents, Greek/Cyrillic, punctuation, arrows, shapes, symbols and Hangul.
-    private static final short[] SYMBOL_RANGES = {0x100, 0x24f, 0x370, 0x4ff, 0x2000, 0x2bff, (short) 0xac00, (short) 0xd7af, 0};
-
-    private static String firstExisting(String[] candidates) {
-        for (String candidate : candidates) if (Files.isRegularFile(Path.of(candidate))) return candidate;
-        return null;
-    }
-    private static void mergeFont(imgui.ImGuiIO io, String path, short[] ranges) {
-        var config = new imgui.ImFontConfig();
-        try { config.setMergeMode(true); io.getFonts().addFontFromFileTTF(path, 17, config, ranges); }
-        finally { config.destroy(); }
-    }
-    /** Every installed CJK font fills the glyphs the first one lacks, so Japanese kana and kanji render even when the first font is Chinese-only. */
-    private static void mergeOtherCjk(imgui.ImGuiIO io, String except) {
-        for (String candidate : CJK_FONTS) if (!candidate.equals(except) && Files.isRegularFile(Path.of(candidate))) mergeFont(io, candidate, CJK_RANGES);
-    }
-    private static void mergeFallbacks(imgui.ImGuiIO io, String except) {
-        for (String candidate : FALLBACK_FONTS) if (!candidate.equals(except) && Files.isRegularFile(Path.of(candidate))) mergeFont(io, candidate, SYMBOL_RANGES);
-    }
 
     private static float[][] shown, goal;
     private static LuaSyntaxHighlighter.Theme appliedTheme;
@@ -157,6 +125,7 @@ public final class ImGuiIdeRuntime {
     static float easeOut(float t) { float u = 1 - Math.clamp(t, 0f, 1f); return 1 - u * u * u; }
 
     static boolean available() { return !failed; }
+    static boolean fontFallback() { return fontFallback; }
     static void defer(Runnable action) { afterFrame.add(action); }
 
     private static void initialize() {
@@ -164,23 +133,14 @@ public final class ImGuiIdeRuntime {
         if (GLFW.glfwGetCurrentContext() == 0 || GL.getCapabilities() == null)
             throw new IllegalStateException("The new IDE requires the OpenGL renderer");
         context = ImGui.createContext();
+        // Dear ImGui restores a pre-existing current context after creating another one.
+        ImGui.setCurrentContext(context);
         var io = ImGui.getIO();
         io.setIniFilename(null); // the screen saves a connection-scoped layout explicitly
         io.addConfigFlags(ImGuiConfigFlags.DockingEnable | ImGuiConfigFlags.NavEnableKeyboard);
         io.setConfigWindowsMoveFromTitleBarOnly(true);
         io.setConfigWindowsResizeFromEdges(true);
-        // 1.92 loads glyphs on demand, so no ranges are given: any glyph found in a font (or a fallback) renders.
-        // Fonts are read from the local OS and never redistributed.
-        String base = firstExisting(CJK_FONTS);
-        io.setFontDefault(base == null ? io.getFonts().addFontDefault() : io.getFonts().addFontFromFileTTF(base, 17, MAIN_RANGES));
-        if (base != null) { mergeOtherCjk(io, base); mergeFallbacks(io, base); }
-        String mono = firstExisting(MONO_FONTS);
-        if (mono != null) {
-            editorFont = io.getFonts().addFontFromFileTTF(mono, 17, MONO_RANGES);
-            String cjk = firstExisting(CJK_FONTS);
-            if (cjk != null) { mergeFont(io, cjk, CJK_RANGES); mergeOtherCjk(io, cjk); }
-            mergeFallbacks(io, mono);
-        }
+        editorFont = ImGuiIdeFonts.install(io);
         applyModernStyle();
         platform = new ImGuiImplGlfw();
         if (!platform.init(Minecraft.getInstance().getWindow().handle(), false))
@@ -210,6 +170,14 @@ public final class ImGuiIdeRuntime {
             int mouseFlags = imgui.flag.ImGuiConfigFlags.NoMouse | imgui.flag.ImGuiConfigFlags.NoMouseCursorChange;
             if (overlay) ImGui.getIO().addConfigFlags(mouseFlags); else ImGui.getIO().removeConfigFlags(mouseFlags);
             renderer.newFrame(); platform.newFrame(); ImGui.newFrame();
+            if (!fontsVerified && ImGui.getIO().getDisplaySizeX() >= 128 && ImGui.getIO().getDisplaySizeY() >= 60) {
+                ImGuiIdeFonts.verifyCurrentFrame(editorFont, "?中文脚本");
+                fontsVerified = true;
+                var version = FabricLoader.getInstance().getModContainer(McLuaIdeMod.MOD_ID).orElseThrow().getMetadata().getVersion();
+                McLuaIdeMod.LOGGER.info("MC Lua IDE {} verified bundled CJK glyphs in menus and editor (Dear ImGui {})",
+                        version.getFriendlyString(), ImGui.getVersion());
+                ImGui.newFrame();
+            }
             screen.drawUi();
             ImGui.render();
             renderer.renderDrawData(ImGui.getDrawData());
@@ -217,6 +185,7 @@ public final class ImGuiIdeRuntime {
             if (Boolean.getBoolean("mc_lua_ide.imGuiProbe") || Boolean.getBoolean("mc_lua_ide.gameControlProbe")) ImGuiIdeProbe.screenshot(client);
         } catch (LinkageError | RuntimeException error) {
             failed = true;
+            fontFallback |= error instanceof ImGuiIdeFonts.FontUnavailable;
             McLuaIdeMod.LOGGER.error("Native UI failed; preserving drafts", error);
             afterFrame.clear();
             defer(() -> screen.rendererFailed(error));
@@ -253,11 +222,17 @@ public final class ImGuiIdeRuntime {
     static void pushEditorFont(float size) { ImGui.pushFont(editorFont == null ? ImGui.getIO().getFontDefault() : editorFont, size); }
     public static void shutdown() {
         if (context == null) return;
-        ImGui.setCurrentContext(context);
-        GameViewport.release();
-        if (renderer != null) renderer.shutdown();
-        if (platform != null) platform.shutdown();
-        ImGui.destroyContext(context);
-        context = null; platform = null; renderer = null;
+        var previous = ImGui.getCurrentContext();
+        try {
+            ImGui.setCurrentContext(context);
+            GameViewport.release();
+            if (renderer != null) renderer.shutdown();
+            if (platform != null) platform.shutdown();
+            ImGui.destroyContext(context);
+        } finally {
+            if (previous.ptr != context.ptr) ImGui.setCurrentContext(previous);
+            context = null; platform = null; renderer = null; editorFont = null;
+            fontsVerified = false;
+        }
     }
 }

@@ -67,6 +67,13 @@ final class LuaResourcePngCanvas {
 				LuaResourcePackWorkspace.readPng(path));
 	}
 
+	LuaResourcePngCanvas(Minecraft minecraft, java.nio.file.Path local, BufferedImage image) throws IOException {
+		this.minecraft = minecraft;
+		this.path = local.toString();
+		WindowsPenPressure.install(minecraft);
+		document = new LuaPngLayerDocument(local, image);
+	}
+
 	LuaPngLayerDocument document() { return document; }
 	String path() { return path; }
 	int color() { return color; }

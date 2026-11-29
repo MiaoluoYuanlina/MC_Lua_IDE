@@ -52,6 +52,8 @@ final class LuaApiJapanese {
 		Map.entry("MC.Entity.dismount", "指定エンティティを乗り物から降ろします。"),
 		Map.entry("MC.Event.onInterval", "指定ミリ秒ごとにコールバックを実行します。スクリプトの停止まで続きます。"),
 		Map.entry("MC.Event.onBlockBroken", "プレイヤーのブロック破壊を監視します（プレイヤー UUID、ブロック ID、座標、ディメンション）。"),
+		Map.entry("MC.Event.onBlockCreated", "自動変化も含め、新しい種類のブロックが置かれた位置を監視します。直接操作したプレイヤーが判明した場合にのみプレイヤー情報を返します。"),
+		Map.entry("MC.Event.onBlockDestroyed", "自動変化も含め、ブロックが消滅または置換された位置を監視します。直接操作したプレイヤーが判明した場合にのみプレイヤー情報を返します。"),
 		Map.entry("MC.Event.onPlayerDied", "プレイヤーの死亡を監視します。プレイヤー UUID と死亡位置を受け取ります。"),
 		Map.entry("MC.Event.onPlayerRespawned", "プレイヤーのリスポーンを監視します。alive で死亡後の復活かを確認します。"),
 		Map.entry("MC.Event.onScriptStarted", "スクリプト開始時のコールバックを登録します。"),

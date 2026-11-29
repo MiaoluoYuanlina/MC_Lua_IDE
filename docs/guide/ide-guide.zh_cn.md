@@ -42,6 +42,15 @@
 
 「文件」可分别打开三种目录；「UI与窗口 → 视图」可打开各编辑器和工具。拖动 ImGui 标题可停靠、合并标签和移动，布局与打开的文件会保存。个性化中的编辑器颜色、字体、背景图、光标等沿用同一份设置；菜单提供字号和界面缩放。固定布局时，是否允许调整区域大小仍读取个性化选项。
 
+三个目录都可右键上传文件。右键文件可下载，右键目录会上传到该目录，右键文件选择上传会写入它所在的目录。Lua 和数据包使用服务端工作区，资源包使用客户端的资源包工作区。在数据包或资源包窗口中，先选一个包再上传。上传保留同名文件，每个文件上限为 512 MiB。
+
+在新版界面选择「文件 → 服务器文件管理器」。窗口从服务器游戏目录打开，左侧可切换文件系统根目录及常见挂载入口。可以在地址栏输入服务器绝对路径、双击目录、筛选文件名，或右键上传和下载单个文件。专用服务器主机管理员需在服务器的 `config/mc_lua_ide/server-files.properties` 里设置 `enabled=true` 并重启服务器。开启后，OP 4 可以访问服务器进程权限范围内的文件。联机时客户端与服务端均需安装包含此功能的版本。
+
+- 双击文件进入「文件编辑器」。文本支持 UTF-8、带 BOM 的 UTF-16，并可指定 GB18030 或 UTF-16。图片可用画笔、取色、填充和撤销工具编辑。PNG、JPEG、BMP、TIFF 等格式由本机 Java 图像解码器处理，多帧图片以首帧预览。文件保存前会检查服务器原件是否发生变化。
+- ZIP、JAR、TAR、TGZ、GZ 和 7z 可以查看归档信息。OGG 和常见 PCM 音频使用游戏音频或 Java Sound。游戏内视频画面预览需要客户端的 `PATH` 上有 FFmpeg，其他音频可以使用 `ffplay`。完整的带声音视频播放或 RAR 等格式可用系统应用打开。未知格式可手动选择文本、图片、媒体、归档、十六进制预览或系统应用。
+- Windows 和 Linux 的文件窗口支持 `Ctrl+C`、`Ctrl+X` 和 `Ctrl+V`。macOS 上用 `⌘C` 复制、`⌘V` 粘贴，移动时在目标目录按 `⌥⌘V`。文件窗口也支持用 `F2` 重命名、`Enter` 打开、`F5` 刷新。
+- 单人游戏中「系统文件管理器」直接打开当前目录。连接远程服务器时，它打开客户端传输目录。跨设备的系统剪贴板传输支持普通文件。把远程文件剪切到系统后，在 IDE 点击「完成系统剪切」并选择粘贴后的文件，确认内容一致后才移除远程原件。
+
 只有游戏内容素材（物品/方块/实体/皮肤图标、结构预览、实际 Minecraft 文本组件预览）保留游戏渲染。它们不是按钮或输入控件；所有交互、标题与设置均为新版。服务器配置和 F12 设置也使用新版控件，包括从 Mod Menu 或游戏内直接打开的页面。逻辑 tick 不随 UI 帧率加速。
 
 第三方窗口请实现 `McLuaIdeWindowApi.NativeContent.renderImGui()`；扩展接口版本为 2。旧 `Content.render(GuiGraphicsExtractor,...)` 仍可使用：它被绘制到离屏纹理后显示在窗口内，鼠标与键盘事件会换算回旧接口，同时发出警告（日志、聊天提示一次、窗口内橙色横幅）。兼容层只是过渡，请更新为 `NativeContent`。详见 [第三方 API 手册](../extensions/third-party-api.zh_cn.md)。
@@ -100,7 +109,7 @@
 - 使用 Minecraft 已有的 LWJGL；不打包另一个 GLFW/OpenGL 运行时，不创建额外桌面窗口。
 - ImGui 有独立 context，在 Minecraft OpenGL 帧末、交换缓冲前绘制；工具视口使用对应尺寸的 RenderTarget，在 finally 中恢复 GUI 状态、窗口渲染尺寸、主目标、投影及帧缓冲绑定；ImGui 后端负责其余 OpenGL 状态恢复。
 - 不替换 Minecraft 的键盘/鼠标回调，由 Screen 转发输入；退出时清理按键状态。
-- 界面字体读取本机字体；不分发 Windows/macOS 字体。Linux 推荐安装 Noto Sans CJK 和 DejaVu Sans Mono；缺少 CJK 字体时可能显示缺字。
+- JAR 内置 Noto Sans CJK，供界面和代码编辑器显示中日韩文字。编辑器优先使用支持的系统等宽字体，找不到时使用 ImGui 自带的等宽字体。
 - 服务端/API/网络协议未因 UI 迁移而改变，普通玩家仍不需要安装用于管理员 IDE 的客户端功能。
 
 上游项目：[imgui-java](https://github.com/SpaiR/imgui-java)、[Dear ImGui](https://github.com/ocornut/imgui)、[ImGuiColorTextEdit](https://github.com/goossens/ImGuiColorTextEdit)。这些组件使用 MIT 许可，许可证随其原始依赖分发。没有复制 Axiom 的界面实现或素材。

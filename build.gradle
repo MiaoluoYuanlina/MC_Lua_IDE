@@ -7,7 +7,7 @@ version = project.mod_version
 group = project.maven_group
 
 repositories {
-	mavenCentral { content { includeGroup 'io.github.spair'; includeGroup 'com.fasterxml.jackson.core' } }
+	mavenCentral { content { includeGroup 'io.github.spair'; includeGroup 'com.fasterxml.jackson.core'; includeGroup 'org.tukaani' } }
 	// Add repositories to retrieve artifacts from in here.
 	// You should only use this when depending on other mods because
 	// Loom adds the essential maven repositories to download Minecraft and libraries from automatically.
@@ -264,6 +264,8 @@ dependencies {
 	implementation include("com.fasterxml.jackson.core:jackson-annotations:2.22")
 	// Windows Ink pen pressure for the client PNG editor; other platforms keep mouse behavior.
 	clientImplementation include("net.java.dev.jna:jna:5.17.0")
+	// Commons Compress relies on XZ for compressed 7z archive headers.
+	clientImplementation include("org.tukaani:xz:1.12")
 	// Independent, client-only editor UI. Use Minecraft's LWJGL, never bundle another copy.
 	clientImplementation include("io.github.spair:imgui-java-binding:1.92.7.1")
 	clientImplementation(include("io.github.spair:imgui-java-lwjgl3:1.92.7.1")) { transitive = false }
@@ -295,6 +297,7 @@ processResources {
 
 tasks.withType(JavaCompile).configureEach {
 	it.options.release = 25
+	it.options.encoding = "UTF-8"
 }
 
 java {
@@ -328,6 +331,14 @@ tasks.register("componentCodecSmoke", JavaExec) {
 }
 
 check.dependsOn componentCodecSmoke
+tasks.register("imGuiFontSmoke", JavaExec) {
+	dependsOn clientClasses
+	group = "verification"
+	description = "Verifies native UI and editor glyphs with the bundled fonts."
+	classpath = sourceSets.client.runtimeClasspath
+	mainClass = "wiki.ica.xiaomiao.mcluaide.client.ImGuiFontSmoke"
+}
+check.dependsOn imGuiFontSmoke
 tasks.register("editorToolsSmoke", JavaExec) {
 	dependsOn clientClasses
 	group = "verification"
@@ -801,6 +812,19 @@ tasks.register("directoryContextSmoke", JavaExec) {
 	mainClass = "wiki.ica.xiaomiao.mcluaide.client.DirectoryContextMenuSmoke"
 }
 check.dependsOn directoryContextSmoke
+
+tasks.register("fileClipboardSmoke", JavaExec) {
+	dependsOn clientClasses
+	group = "verification"
+	description = "Checks native desktop file clipboard formats without replacing the user's clipboard."
+	classpath = sourceSets.client.runtimeClasspath
+	mainClass = "wiki.ica.xiaomiao.mcluaide.client.SystemFileClipboardSmoke"
+	def mode = providers.gradleProperty("clipboardSmokeMode").getOrElse("formats")
+	args mode
+	jvmArgs "--enable-native-access=ALL-UNNAMED"
+	if (mode == "x11") jvmArgs "--add-opens=java.desktop/sun.awt.X11=ALL-UNNAMED"
+}
+check.dependsOn fileClipboardSmoke
 
 tasks.register("packIdCatalogSmoke", JavaExec) {
 	dependsOn testClasses

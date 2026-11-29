@@ -386,6 +386,8 @@ final class LuaApiDocumentation {
 		String preview = switch (symbol) {
 			case "MC.Event.onBlockPlaced", "MC.Event.onBlockBroken", "MC.Event.onBlockAttacked",
 					"MC.Event.onBlockUsed" -> "print(event.playerName, event.blockId, event.x, event.y, event.z)";
+			case "MC.Event.onBlockCreated", "MC.Event.onBlockDestroyed" ->
+					"print(event.blockId, event.x, event.y, event.z, event.dimension)\nif event.playerUuid then print(event.playerName) end";
 			case "MC.Event.onItemUsed" -> "print(event.playerName, event.itemId, event.count, event.hand)\nlocal data = event.itemComponents[\"minecraft:custom_data\"]\nif data ~= nil and data.new_type ~= nil then print(data.new_type) end";
 			case "MC.Event.onEntityAttacked", "MC.Event.onEntityUsed" ->
 					"print(event.playerName, event.targetType, event.targetUuid)";
@@ -959,6 +961,13 @@ final class LuaApiDocumentation {
 				+ "；包括创造模式挖床头／床尾等联动拆除，每次操作按玩家实际挖掘位置触发一次，使用破坏前的方块 ID 和坐标。"
 				+ "兼容 Axiom 的特殊挖掘路径；普通编辑、命令和脚本移除方块不算玩家挖掘，仍遵守模组原有的权限和取消结果。"
 				+ "另一半自动消失不额外触发；被取消、权限拒绝或挖空气不触发，不改变原版掉落和拆除行为。"));
+		String blockChangeFields = "blockId, x, y, z, dimension, playerUuid, playerName";
+		addEvent(entries, "MC.Event.onBlockCreated", "MC.Event.onBlockCreated(callback)",
+				"服务端方块类型变更后报告新方块，包括玩家放置和世界自动变化。能确认直接操作者是玩家时才提供 playerUuid 和 playerName",
+				"事件注册 ID（整数）", blockChangeFields);
+		addEvent(entries, "MC.Event.onBlockDestroyed", "MC.Event.onBlockDestroyed(callback)",
+				"服务端方块被移除或替换时报告原方块，包括玩家挖掘和世界自动变化。能确认直接操作者是玩家时才提供 playerUuid 和 playerName",
+				"事件注册 ID（整数）", blockChangeFields);
 		addEvent(entries, "MC.Event.onBlockAttacked", "MC.Event.onBlockAttacked(callback)", "监听玩家左键攻击方块", "事件注册 ID（整数）", "playerUuid, playerName, blockId, x, y, z, dimension, hand, face, itemId, itemCount, itemComponents");
 		addEvent(entries, "MC.Event.onBlockUsed", "MC.Event.onBlockUsed(callback)", "监听玩家右键使用方块", "事件注册 ID（整数）", "playerUuid, playerName, blockId, itemId, itemCount, itemComponents, x, y, z, dimension, hand, face");
 		addEvent(entries, "MC.Event.onItemUsed", "MC.Event.onItemUsed(callback)", "监听玩家使用手中物品", "事件注册 ID（整数）", "playerUuid, playerName, itemId, itemCount, itemComponents, count, hand, x, y, z, dimension");

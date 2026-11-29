@@ -120,7 +120,7 @@ final class LuaResourcePackToolOverlay {
 	private static final int DIRECTORY_ROWS_OFFSET = 124;
 	private static final int PATH_TOP = 22, ACTIONS_TOP = 50;
 	private static final int CONTEXT_WIDTH = 185, CONTEXT_ROW = 22;
-	private enum ContextAction { OPEN, NEW_PACK, NEW_NAMESPACE, QUICK_CATEGORY, QUICK_ADD, NEW_DIRECTORY, NEW_JSON, NEW_PNG, RENAME, OPEN_EXPLORER, DELETE }
+	private enum ContextAction { OPEN, NEW_PACK, NEW_NAMESPACE, QUICK_CATEGORY, QUICK_ADD, NEW_DIRECTORY, NEW_JSON, NEW_PNG, RENAME, OPEN_EXPLORER, DELETE, UPLOAD, DOWNLOAD }
 	private enum PendingCreate { NONE, PACK, NAMESPACE, DIRECTORY, JSON, PNG, SOUND, ITEM_TEXTURE, RENAME }
 	private final Minecraft minecraft;
 	private final Font font;
@@ -552,6 +552,8 @@ final class LuaResourcePackToolOverlay {
 		actions.add(ContextAction.RENAME);
 		actions.add(ContextAction.OPEN_EXPLORER);
 		actions.add(ContextAction.DELETE);
+		actions.add(ContextAction.UPLOAD);
+		if (!contextEntry.directory()) actions.add(ContextAction.DOWNLOAD);
 		return actions;
 	}
 	private String contextDirectory() {
@@ -566,6 +568,8 @@ final class LuaResourcePackToolOverlay {
 			case NEW_NAMESPACE -> "新建命名空间…";
 			case RENAME -> "重命名…";
 			case OPEN_EXPLORER -> LuaUiText.text("在资源管理器中打开");
+			case UPLOAD -> LuaUiText.text("上传文件…", "Upload file…");
+			case DOWNLOAD -> LuaUiText.text("下载文件…", "Download file…");
 			case DELETE -> contextEntry.path().equals(pendingDelete) ? LuaUiText.text("确认删除") : contextEntry.directory() ? "删除目录…" : "删除文件…";
 			case QUICK_CATEGORY -> "快捷创建资源类型…";
 			case QUICK_ADD -> "快速添加  ▶";
@@ -1006,6 +1010,11 @@ final class LuaResourcePackToolOverlay {
 				} catch (Exception error) { setStatus("打开资源管理器失败：" + error.getMessage()); }
 			}
 			case NEW_DIRECTORY -> prepareCreate(PendingCreate.DIRECTORY, directory, "new_folder", "");
+			case UPLOAD -> IdeFileTransfers.upload(null, directory, this::setStatus, this::refresh);
+			case DOWNLOAD -> {
+				String file = contextEntry.path();
+				IdeFileTransfers.download(null, file, file.substring(file.lastIndexOf('/') + 1), this::setStatus);
+			}
 			case NEW_JSON -> prepareCreate(PendingCreate.JSON, directory, "new_resource", ".json");
 			case NEW_PNG -> prepareCreate(PendingCreate.PNG, directory, "new_texture", ".png");
 			case RENAME -> {

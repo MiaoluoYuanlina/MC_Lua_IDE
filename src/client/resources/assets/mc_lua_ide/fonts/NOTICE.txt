@@ -1,0 +1,8 @@
+Noto Sans CJK SC Regular 2.004
+Copyright 2014-2021 Adobe (http://www.adobe.com/).
+Source: https://github.com/notofonts/noto-cjk/blob/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf
+License: NotoSansCJK-OFL.txt (SIL Open Font License 1.1)
+
+Noto Sans Symbols 2 Regular
+Source: https://github.com/google/fonts/blob/7b6724ac7ececc713e9ba93af309f7520c9a80a3/ofl/notosanssymbols2/NotoSansSymbols2-Regular.ttf
+Copyright and license: NotoSansSymbols2-OFL.txt (SIL Open Font License 1.1)

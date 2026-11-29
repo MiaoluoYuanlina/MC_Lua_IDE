@@ -17,6 +17,11 @@ public final class LuaBlockBreakCapture {
         return attempt;
     }
 
+    static ServerPlayer playerAt(ServerLevel level, BlockPos pos) {
+        Attempt attempt = CURRENT.get();
+        return attempt != null && attempt.level == level && attempt.pos.equals(pos) ? attempt.player : null;
+    }
+
     /** The normal Fabric path still delivers the event at its original point, once per attempt. */
     public static boolean markFabricEvent(ServerLevel level, ServerPlayer player, BlockPos pos) {
         Attempt attempt = CURRENT.get();

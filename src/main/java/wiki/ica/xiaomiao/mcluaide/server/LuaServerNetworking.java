@@ -88,12 +88,15 @@ public final class LuaServerNetworking {
 			ServerScriptManager.stopOwnedBy(handler.getPlayer().getUUID());
 			GitHubWorkspaceService.disconnected(handler.getPlayer().getUUID());
 			ServerTerminalService.closeAll(handler.getPlayer().getUUID());
+			ServerFileTransferService.disconnected(handler.getPlayer());
 			LuaEditPresence.disconnected(handler.getPlayer().getUUID());
 			LuaServerPackService.disconnected(server, handler.getPlayer().getUUID());
 		});
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> LuaServerPackService.joined(server, handler.getPlayer()));
 		ServerLifecycleEvents.SERVER_STARTED.register(LuaServerPackService::started);
 		ServerLifecycleEvents.SERVER_STARTED.register(LuaServerMcpService::started);
+		ServerLifecycleEvents.SERVER_STARTED.register(ServerFileTransferService::started);
+		ServerLifecycleEvents.SERVER_STOPPED.register(ServerFileTransferService::stopped);
 		ServerLifecycleEvents.SERVER_STOPPING.register(LuaServerMcpService::stopped);
 		ServerLifecycleEvents.SERVER_STOPPED.register(LuaServerMcpService::stopped);
 		ServerLifecycleEvents.SERVER_STOPPED.register(LuaServerPackService::stopped);
@@ -183,6 +186,7 @@ public final class LuaServerNetworking {
 			}) throw new IllegalStateException("Git 正在恢复工作区，请稍后再编辑或运行");
 			if (action == LuaProtocol.Action.LIST_DATAPACKS) LuaPackIdCatalog.invalidate(server);
 			switch (action) {
+				case FILE_TRANSFER -> completeAsync(server, player, request, ServerFileTransferService.execute(server, player, request));
 				case GET_MCP_SERVER -> sendSuccess(player, request, LuaServerMcpService.status(server).encode());
 				case SET_MCP_SERVER -> sendSuccess(player, request, LuaServerMcpService.configure(server, player,
 						com.google.gson.JsonParser.parseString(request.body()).getAsJsonObject()).encode());
@@ -415,7 +419,9 @@ public final class LuaServerNetworking {
 			if (server.getPlayerList().getPlayer(player.getUUID()) != player) return;
 			if (!isAdministrator(server, player)) { GitHubWorkspaceService.disconnected(player.getUUID()); ServerTerminalService.closeAll(player.getUUID()); return; }
 			if (error == null) {
-				if (request.actionId() == LuaProtocol.Action.GIT_RESTORE.id()) notifyCatalogChanged(server);
+				if (request.actionId() == LuaProtocol.Action.GIT_RESTORE.id()
+						|| (request.actionId() == LuaProtocol.Action.FILE_TRANSFER.id() && request.name().equals("finish")))
+					notifyCatalogChanged(server);
 				sendSuccess(player, request, result);
 			}
 			else {

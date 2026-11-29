@@ -60,7 +60,7 @@ final class LuaCodeAnalyzer {
 			"particleId", "attributeId", "modifierId", "advancementId", "recipeId", "lootTableId",
 			"structureId", "dimension", "damageType", "enchantmentId");
 	private static final Set<String> EVENT_NAMES = Set.of(
-			"blockPlaced", "blockBroken", "blockAttacked", "blockUsed", "itemUsed",
+			"blockPlaced", "blockBroken", "blockCreated", "blockDestroyed", "blockAttacked", "blockUsed", "itemUsed",
 			"entityAttacked", "entityUsed", "entityLoaded", "entityUnloaded", "entityChangedDimension",
 			"entityDamaged", "entityDied", "entityKilledOther", "equipmentChanged",
 			"projectileHitBlock", "projectileHitEntity",

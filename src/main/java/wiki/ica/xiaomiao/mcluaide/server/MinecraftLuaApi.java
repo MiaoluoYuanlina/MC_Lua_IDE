@@ -158,6 +158,8 @@ final class MinecraftLuaApi {
 		methods.put("onScriptStopped", "scriptStopped");
 		methods.put("onBlockPlaced", "blockPlaced");
 		methods.put("onBlockBroken", "blockBroken");
+		methods.put("onBlockCreated", "blockCreated");
+		methods.put("onBlockDestroyed", "blockDestroyed");
 		methods.put("onBlockAttacked", "blockAttacked");
 		methods.put("onBlockUsed", "blockUsed");
 		methods.put("onItemUsed", "itemUsed");

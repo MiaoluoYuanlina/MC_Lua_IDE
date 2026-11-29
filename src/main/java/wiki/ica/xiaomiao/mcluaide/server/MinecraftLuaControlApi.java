@@ -1127,6 +1127,15 @@ final class MinecraftLuaControlApi {
 		result.set("yaw", entity.getYRot());
 		result.set("pitch", entity.getXRot());
 		result.set("dimension", entity.level().dimension().identifier().toString());
+		var bounds = entity.getBoundingBox();
+		LuaTable hitbox = new LuaTable();
+		hitbox.set("minX", bounds.minX);
+		hitbox.set("minY", bounds.minY);
+		hitbox.set("minZ", bounds.minZ);
+		hitbox.set("maxX", bounds.maxX);
+		hitbox.set("maxY", bounds.maxY);
+		hitbox.set("maxZ", bounds.maxZ);
+		result.set("hitbox", hitbox);
 		result.set("living", LuaValue.valueOf(entity instanceof LivingEntity));
 		result.set("glowing", LuaValue.valueOf(entity.isCurrentlyGlowing()));
 		result.set("invulnerable", LuaValue.valueOf(entity.isInvulnerable()));

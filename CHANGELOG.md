@@ -2,7 +2,21 @@
 
 All notable changes to MC Lua IDE are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.0.22] - 2026-11-29
+
+### Added
+- File upload and download in the Lua, data pack, and resource pack menus, plus a dedicated server file browser that starts in the server game directory.
+- The server file manager opens text and image editors and media and archive previews, with rename and desktop file clipboard actions.
+- `MC.Event.onBlockCreated` and `MC.Event.onBlockDestroyed` report block type changes in the server world, with player fields when a direct player action is identified.
+- Entity information includes the server hitbox. The sticky piston launcher example uses it to detect falling blocks hitting players and other living entities.
+
+### Fixed
+- The IDE file manager uses native file clipboard formats for Windows Explorer, GNOME Files, KDE Dolphin and macOS Finder. Copying the same file again in the desktop file manager does not reuse an earlier IDE cut.
+- Bundled a CJK font for the native UI and editor so Chinese, Japanese, and Korean text can render on Linux without system fonts.
+- The native IDE verifies that its menu and editor fonts render distinct Chinese glyphs when opening. If verification fails, the classic IDE remains available with Minecraft's fonts.
+
+### Tested
+- Minecraft 26.1.2 integration checks for file transfers, editing and block events. Windows native clipboard and Linux X11 clipboard exchange passed. The macOS pasteboard script passed with simulated AppKit.
 
 ## [1.0.21] - 2026-11-23
 
@@ -263,6 +277,7 @@ First public release, for Minecraft 26.1.2 (Fabric Loader 0.19.3+, Fabric API 0.
 - Debugger messages from the server (pause reasons, evaluation errors) are in Chinese.
 - Script snapshots cover the Lua scripts folder only, not datapacks.
 
+[1.0.22]: https://github.com/MiaoluoYuanlina/MC_Lua_IDE/releases/tag/v1.0.22
 [1.0.16]: https://github.com/MiaoluoYuanlina/MC_Lua_IDE/releases/tag/v1.0.16
 [1.0.15]: https://github.com/MiaoluoYuanlina/MC_Lua_IDE/releases/tag/v1.0.15
 [1.0.14]: https://github.com/MiaoluoYuanlina/MC_Lua_IDE/releases/tag/v1.0.14

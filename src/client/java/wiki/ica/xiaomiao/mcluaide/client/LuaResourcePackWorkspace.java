@@ -233,6 +233,11 @@ final class LuaResourcePackWorkspace {
 
 	static Path diskPath(String path) throws IOException { return resolve(path); }
 
+	static Path transferPath(String path) throws IOException {
+		if (!path.contains("/") || !supportedFile(path)) throw new IOException("请选择资源包内支持的文件类型");
+		return resolve(path);
+	}
+
 	static LuaResourcePackSoundImport.Result importSound(String namespacePath, Path source, String id) throws IOException {
 		if (namespacePath == null || !namespacePath.matches("[^/]+/assets/[a-z0-9_.-]+"))
 			throw new IOException("请选择 assets 下的命名空间目录");

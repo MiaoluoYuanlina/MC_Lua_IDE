@@ -15,6 +15,8 @@ import javax.imageio.ImageIO;
 final class ImGuiIdeProbe {
     private static int ticks, stage;
     private static ImGuiIdeScreen screen;
+    private static imgui.internal.ImGuiContext otherContext;
+    private static imgui.internal.ImGuiContext originalContext;
     private static ImGuiIdeDocument document;
     private static int checks;
     private static java.util.List<String> toolIds;
@@ -32,6 +34,11 @@ final class ImGuiIdeProbe {
         if (++ticks > 1800) throw new IllegalStateException("ImGui probe timed out at stage " + stage);
         if (stage == 0 && client.screen instanceof TitleScreen && ticks > 60) {
             client.options.languageCode = "zh_cn";
+            originalContext = imgui.ImGui.getCurrentContext();
+            otherContext = imgui.ImGui.createContext();
+            imgui.ImGui.setCurrentContext(otherContext);
+            imgui.ImGui.getIO().setIniFilename(null);
+            imgui.ImGui.getIO().setFontDefault(imgui.ImGui.getIO().getFonts().addFontDefault());
             // This probe stays at the title screen: 26.1 binds prototypes on world
             // join, so supply only this isolated fixture item's default components.
             net.minecraft.world.item.Items.DIAMOND.builtInRegistryHolder().bindComponents(
@@ -68,6 +75,7 @@ final class ImGuiIdeProbe {
             screen.probeDocument(document); client.setScreen(screen); stage = 1;
         } else if (stage == 1 && screen.renderedFrames() > 25) {
             require(client.screen == screen && ImGuiIdeRuntime.available(), "new UI fell back to classic");
+            require(imgui.ImGui.getCurrentContext().ptr == otherContext.ptr, "IDE did not restore the other mod's ImGui context");
             ImGuiIdeRuntime.inContext(() -> {
                 var standalone = new ImGuiIdeDocument(ImGuiIdeDocument.Kind.LUA, "native_widget", "local value = 5\n");
                 var editor = standalone.widget();
@@ -113,7 +121,7 @@ final class ImGuiIdeProbe {
                 screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_I, 0, GLFW.GLFW_MOD_CONTROL));
                 screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_ESCAPE, 0, 0));
                 var workspace = screen.probeWorkspace();
-                require(workspace.ids().containsAll(java.util.List.of("DATAPACK_FILES", "RESOURCE_FILES", "RESOURCE_JSON", "RESOURCE_PNG", "DATAPACK_JSON_EDITOR", "GIT", "PERSONALIZATION", "EXPORT")), "full tool inventory");
+                require(workspace.ids().containsAll(java.util.List.of("DATAPACK_FILES", "RESOURCE_FILES", "RESOURCE_JSON", "RESOURCE_PNG", "DATAPACK_JSON_EDITOR", "GIT", "PERSONALIZATION", "EXPORT", ServerFileManagerPanel.ID)), "full tool inventory");
                 toolIds = workspace.ids();
                 for (String id : toolIds) workspace.close(id);
                 toolIndex = 0; workspace.open(toolIds.getFirst()); nextFrame = screen.renderedFrames() + 12;
@@ -317,6 +325,10 @@ final class ImGuiIdeProbe {
             require(screen.probeHasRecovery(), "forced close did not protect draft");
             stage = 5;
         } else if (stage == 5 && ticks > 180) {
+            ImGuiIdeRuntime.shutdown();
+            require(imgui.ImGui.getCurrentContext().ptr == otherContext.ptr, "IDE shutdown changed the other mod's ImGui context");
+            imgui.ImGui.destroyContext(otherContext);
+            imgui.ImGui.setCurrentContext(originalContext);
             McLuaIdeMod.LOGGER.info("IMGUI_PROBE_OK {} checks", checks);
             client.stop(); stage = 6;
         }

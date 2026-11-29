@@ -1285,7 +1285,7 @@ end
 - `setEquipment(uuid, equipmentSlot, itemId?, count?, components?)`：给已加载有生命实体（`LivingEntity`，包括玩家）设置带数据组件的装备；`itemId` 为 `nil` 时清空
 - `tags(uuid)`、`addTag(...)`、`removeTag(...)`：管理命令标签
 
-`get`、`list`、`nearby` 返回项包含 `uuid, type, name, runtimeId, x, y, z, yaw, pitch, dimension, living, glowing, invulnerable, gravity`；有生命实体（`LivingEntity`，包括玩家）还包含 `health, maxHealth`。骑乘信息包括 `vehicleUuid`（当前坐骑 UUID，未骑乘时为 `nil`）和 `passengerUuids`（直接乘客的 UUID 数组，从 1 开始，不含更深层乘客）。
+`get`、`list`、`nearby` 返回项包含 `uuid, type, name, runtimeId, x, y, z, yaw, pitch, dimension, living, glowing, invulnerable, gravity`。原版碰撞箱通过 `hitbox` 返回，包含世界坐标 `minX, minY, minZ, maxX, maxY, maxZ`。有生命实体（`LivingEntity`，包括玩家）还包含 `health, maxHealth`。骑乘信息包括 `vehicleUuid`（当前坐骑 UUID，未骑乘时为 `nil`）和 `passengerUuids`（直接乘客的 UUID 数组，从 1 开始，不含更深层乘客）。
 
 这里“实体”是所有 `Entity` 的统称；“有生命实体”专指 `LivingEntity`，包括玩家，而不是只指怪物或动物。装备、生命值、状态效果和属性 API 要求目标为有生命实体，具体装备槽、效果和属性仍受原版／模组规则约束，不代表掉落物、展示实体等也支持这些功能。
 
@@ -1781,9 +1781,23 @@ print("定时监听 ID：", id)
 
 - `blockPlaced` / `onBlockPlaced`：成功放置方块；`playerUuid, playerName, blockId, x, y, z, dimension, hand, itemId, itemCount, itemComponents`
 - `blockBroken` / `onBlockBroken`：玩家成功破坏方块；上列玩家、方块、坐标字段，加 `hadBlockEntity`。包括创造模式挖床头或床尾等联动拆除情况，每次操作按玩家实际挖掘的那一格触发一次，坐标和方块 ID 是破坏前的目标；另一半自动消失不会额外触发。兼容 Axiom 的特殊挖掘数据包（包括不更新邻居等模式），不要求安装 Axiom；Axiom 的非挖掘编辑、脚本/命令删方块不视为玩家挖掘。被取消、权限拒绝或挖空气不触发，不会改变原版或 Axiom 的掉落、权限和拆除行为。
+- `blockCreated` / `onBlockCreated`：服务端某一格出现新类型的方块，`blockId` 为新方块的 ID。
+- `blockDestroyed` / `onBlockDestroyed`：服务端某一格的方块消失或被替换，`blockId` 为原方块的 ID。
 - `blockAttacked` / `onBlockAttacked`：左键攻击方块；玩家、方块、坐标字段，加 `hand, face`
 - `blockUsed` / `onBlockUsed`：右键使用方块；玩家、方块、坐标字段，加 `itemId, itemCount, itemComponents, hand, face`
 - `itemUsed` / `onItemUsed`：尝试使用手中物品；`playerUuid, playerName, itemId, itemCount, itemComponents, count, hand, x, y, z, dimension`
+
+创建和销毁事件包含 `type, blockId, x, y, z, dimension`。识别到玩家直接放置或挖掘时也会提供 `playerUuid, playerName`，命令、脚本、爆炸、自然变化等来源没有这两个字段，读取时为 `nil`。例如石头被泥土替换，会先报告石头销毁，再报告泥土创建。单独改变方块的朝向、含水状态等属性，以及区块生成或载入时读入已有方块，都不触发这两个事件。
+
+```lua
+MC.Event.onBlockCreated(function(event)
+    print("创建", event.blockId, event.x, event.y, event.z)
+end)
+
+MC.Event.onBlockDestroyed(function(event)
+    print("销毁", event.blockId, event.playerName or "无玩家")
+end)
+```
 
 ```lua
 MC.Event.onBlockPlaced(function(event)

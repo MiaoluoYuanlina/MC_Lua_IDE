@@ -61,7 +61,7 @@ final class LuaFileOverlay {
 	}
 	enum Mode { LUA, DATAPACK }
 	record RenameResult(String oldPath, String newPath, boolean directory) { }
-	private enum ContextAction { OPEN, NEW_SCRIPT, NEW_LUA_DIRECTORY, NEW_JSON, NEW_NAMESPACE, NEW_DIRECTORY, QUICK_CATEGORY, NEW_TYPED_FILE, RENAME, OPEN_EXPLORER, OPEN_TERMINAL, DELETE }
+	private enum ContextAction { OPEN, NEW_SCRIPT, NEW_LUA_DIRECTORY, NEW_JSON, NEW_NAMESPACE, NEW_DIRECTORY, QUICK_CATEGORY, NEW_TYPED_FILE, RENAME, OPEN_EXPLORER, OPEN_TERMINAL, DELETE, UPLOAD, DOWNLOAD }
 	private enum InputAction { NONE, NEW_NAMESPACE, NEW_DIRECTORY, NEW_TYPED_FILE, RENAME }
 	private static final int TITLE_HEIGHT = 28;
 	private static final int ROW_HEIGHT = 24;
@@ -524,6 +524,13 @@ final class LuaFileOverlay {
 	}
 
 	private List<ContextAction> contextActions(ScriptManager.ScriptEntry entry) {
+		var actions = new ArrayList<>(editingActions(entry));
+		if (mode == Mode.LUA || !entry.path().isEmpty()) actions.add(ContextAction.UPLOAD);
+		if (!entry.directory()) actions.add(ContextAction.DOWNLOAD);
+		return actions;
+	}
+
+	private List<ContextAction> editingActions(ScriptManager.ScriptEntry entry) {
 		if (entry.path().isEmpty()) return List.of(ContextAction.OPEN_EXPLORER);
 		if (mode == Mode.LUA) return entry.directory()
 				? List.of(ContextAction.OPEN, ContextAction.NEW_SCRIPT, ContextAction.NEW_LUA_DIRECTORY,
@@ -573,6 +580,8 @@ final class LuaFileOverlay {
 			case RENAME -> LuaUiText.text("重命名");
 			case OPEN_EXPLORER -> LuaUiText.text("在资源管理器中打开");
 			case OPEN_TERMINAL -> LuaUiText.text("在终端中打开");
+			case UPLOAD -> LuaUiText.text("上传文件…", "Upload file…");
+			case DOWNLOAD -> LuaUiText.text("下载文件…", "Download file…");
 			case DELETE -> deleteLabel(contextEntry.path(), mode == Mode.LUA
 					? contextEntry.directory() ? LuaUiText.text("移除目录") : LuaUiText.text("移除脚本")
 					: contextEntry.directory() ? LuaUiText.text("删除目录") : LuaUiText.text("删除文件"));
@@ -889,8 +898,23 @@ final class LuaFileOverlay {
 			case RENAME -> beginInputAction(InputAction.RENAME, contextEntry.path());
 			case OPEN_EXPLORER -> openLocalEntry(false);
 			case OPEN_TERMINAL -> openLocalEntry(true);
+			case UPLOAD -> {
+				String path = contextEntry.path();
+				int slash = path.lastIndexOf('/');
+				String directory = contextEntry.directory() ? path : slash < 0 ? "" : path.substring(0, slash);
+				IdeFileTransfers.upload(transferScope(), directory, this::setStatus, this::refreshScripts);
+			}
+			case DOWNLOAD -> {
+				String path = contextEntry.path() + (mode == Mode.LUA ? ".lua" : "");
+				IdeFileTransfers.download(transferScope(), path, path.substring(path.lastIndexOf('/') + 1), this::setStatus);
+			}
 			case DELETE -> deleteSelected();
 		}
+	}
+
+	private wiki.ica.xiaomiao.mcluaide.network.LuaFileTransfer.Scope transferScope() {
+		return mode == Mode.LUA ? wiki.ica.xiaomiao.mcluaide.network.LuaFileTransfer.Scope.LUA
+				: wiki.ica.xiaomiao.mcluaide.network.LuaFileTransfer.Scope.DATAPACK;
 	}
 
 	private void placeContextMenu(double mouseX, double mouseY, int height) {

@@ -8,12 +8,21 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.GameType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 import wiki.ica.xiaomiao.mcluaide.server.ServerScriptManager;
 
 import java.lang.reflect.Method;
@@ -66,7 +75,7 @@ final class LuaBlockBreakProbe {
                 PlayerBlockBreakEvents.AFTER.register((level, player, pos, state, entity) -> fabricEvents++);
                 MinecraftServer server = client.getSingleplayerServer(); UUID owner = client.player.getUUID();
                 task = CompletableFuture.runAsync(() -> {
-                    try { verify(server, owner, false); verify(server, owner, true);
+                    try { LuaFileTransferProbe.verify(client); verifyBlockChanges(server, owner); verify(server, owner, false); verify(server, owner, true);
                         if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("axiom")) verifyAxiom(server, owner);
                         else { verifyNetwork(client, server, owner, false); verifyNetwork(client, server, owner, true); } }
                     catch (Exception failure) { throw new java.util.concurrent.CompletionException(failure); }
@@ -249,6 +258,80 @@ final class LuaBlockBreakProbe {
             server.submit(ServerScriptManager::stopActive).get(10, TimeUnit.SECONDS);
             var result = completed.get(10, TimeUnit.SECONDS);
             require(result.error() == null && result.stopped(), "Listener failed during cleanup: " + result + " " + output);
+        }
+    }
+
+    private static void verifyBlockChanges(MinecraftServer server, UUID owner) throws Exception {
+        List<String> output = new CopyOnWriteArrayList<>();
+        CompletableFuture<ServerScriptManager.ExecutionResult> completed = new CompletableFuture<>();
+        BlockPos pos = server.submit(() -> server.getPlayerList().getPlayer(owner).blockPosition().above(16))
+                .get(10, TimeUnit.SECONDS);
+        String source = """
+                local function record(e)
+                    if e.x ~= %d or e.y ~= %d or e.z ~= %d then return end
+                    assert(e.dimension == 'minecraft:overworld')
+                    if e.playerUuid then
+                        assert(e.playerUuid == '%s' and type(e.playerName) == 'string')
+                    else
+                        assert(e.playerName == nil)
+                    end
+                    print(e.type .. ':' .. e.blockId .. ':' .. (e.playerUuid and 'player' or 'world'))
+                end
+                MC.Event.onBlockCreated(record)
+                MC.Event.on('blockDestroyed', record)
+                print('block-changes-ready')
+                """.formatted(pos.getX(), pos.getY(), pos.getZ(), owner);
+        server.submit(() -> ServerScriptManager.start(server, owner, "block_changes_probe", source, false, output::add, completed::complete))
+                .get(10, TimeUnit.SECONDS);
+        try {
+            await(() -> output.contains("block-changes-ready") || completed.isDone());
+            require(!completed.isDone(), "Block change listener startup failed: " + output);
+            server.submit(() -> {
+                ServerPlayer player = server.getPlayerList().getPlayer(owner);
+                var level = player.level();
+                require(level.getBlockState(pos).isAir(), "Block change test position is occupied");
+                require(level.setBlock(pos, Blocks.REDSTONE_LAMP.defaultBlockState(), 2), "World creation failed");
+                require(level.setBlock(pos, Blocks.REDSTONE_LAMP.defaultBlockState().setValue(BlockStateProperties.LIT, true), 2),
+                        "Lamp property change failed");
+                require(level.setBlock(pos, Blocks.STONE.defaultBlockState(), 2), "World replacement failed");
+                require(level.destroyBlock(pos, false, null, 512), "World destruction failed");
+                level.setBlock(pos.below(), Blocks.STONE.defaultBlockState(), 2);
+                GameType previous = player.gameMode.getGameModeForPlayer();
+                try {
+                    player.setGameMode(GameType.CREATIVE);
+                    BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos.below()), Direction.UP, pos.below(), false);
+                    var context = new BlockPlaceContext(player, InteractionHand.MAIN_HAND, new ItemStack(Items.DIRT), hit);
+                    require(((BlockItem) Items.DIRT).place(context).consumesAction(), "Player placement failed");
+                    cancelled.set(pos);
+                    require(!player.gameMode.destroyBlock(pos), "Cancelled block break succeeded");
+                    cancelled.set(null);
+                    require(player.gameMode.destroyBlock(pos), "Player break failed");
+                    level.setBlock(pos, Blocks.DIRT.defaultBlockState(), 2);
+                    level.explode(null, pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5, 2, Level.ExplosionInteraction.TNT);
+                    require(level.getBlockState(pos).isAir(), "Explosion did not remove the test block");
+                } finally {
+                    cancelled.set(null);
+                    player.setGameMode(previous);
+                }
+            }).get(10, TimeUnit.SECONDS);
+            List<String> expected = List.of(
+                    "blockCreated:minecraft:redstone_lamp:world",
+                    "blockDestroyed:minecraft:redstone_lamp:world",
+                    "blockCreated:minecraft:stone:world",
+                    "blockDestroyed:minecraft:stone:world",
+                    "blockCreated:minecraft:dirt:player",
+                    "blockDestroyed:minecraft:dirt:player",
+                    "blockCreated:minecraft:dirt:world",
+                    "blockDestroyed:minecraft:dirt:world");
+            await(() -> output.stream().filter(line -> line.startsWith("block")).count() >= expected.size() + 1 || completed.isDone());
+            TimeUnit.MILLISECONDS.sleep(200);
+            require(!completed.isDone() && output.stream().filter(line -> line.startsWith("block") && !line.equals("block-changes-ready"))
+                    .toList().equals(expected), "Wrong block change events: " + output);
+            System.out.println("Block creation/destruction probe passed: world writes, status change, replacement, player placement/break, cancellation and explosion");
+        } finally {
+            server.submit(ServerScriptManager::stopActive).get(10, TimeUnit.SECONDS);
+            var result = completed.get(10, TimeUnit.SECONDS);
+            require(result.error() == null && result.stopped(), "Block change listener failed during cleanup: " + output);
         }
     }
 

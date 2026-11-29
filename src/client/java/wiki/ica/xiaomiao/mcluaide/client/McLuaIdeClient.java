@@ -212,6 +212,10 @@ public final class McLuaIdeClient implements ClientModInitializer {
 				return;
 			}
 			ScriptManager.ScriptExecution active = ScriptManager.activeExecution();
+			if (ImGuiIdeRuntime.fontFallback()) {
+				client.setScreen(new LuaIdeScreen(client.screen, active == null ? "" : active.name()));
+				return;
+			}
 			if(!ImGuiIdeRuntime.available()) {if(client.player!=null)client.player.sendSystemMessage(Component.literal("新版 UI 渲染器不可用，请查看客户端日志并重启；未保存代码可从恢复草稿找回。"));return;}
 			client.setScreen(new ImGuiIdeScreen(client.screen, active == null ? "" : active.name()));
 		}));

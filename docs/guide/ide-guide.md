@@ -13,6 +13,16 @@ The IDE front end is a standalone Dear ImGui interface. It is not an Axiom plugi
 
 *File* opens the three workspaces (Lua, datapacks, resource packs); *UI & windows → View* opens every editor and tool. Drag a window title to dock, split or merge into tabs; layout and open files are saved. Editor colours, fonts, background image and cursor come from the personalization settings; the menus offer font size and UI scale. **F12** opens the debug page, per-feature shortcut settings, and the drag-and-drop HUD layout editor (right-click for UI settings).
 
+Right-click to upload into a directory or download a file. Lua and datapacks use the server workspaces. Resource packs use the client workspace. Within the datapack and resource pack windows, choose a pack before uploading. Each file can be up to 512 MiB. Uploading preserves existing files with the same name.
+
+Open **File → Server File Manager** in the native UI to start in the server game directory. Use the sidebar for filesystem roots and common mount locations, enter an absolute server path, or double-click a folder. The context menu transfers individual files. For a dedicated server, the host administrator sets `enabled=true` in `config/mc_lua_ide/server-files.properties` and restarts the server. This gives OP-level-4 players access to files available to the server process. Both the client and server need a version that includes the feature.
+
+Double-click a file to open the File Editor. It edits text and supported single-frame images, lists ZIP, JAR, TAR, TGZ, GZ and 7z archives, and lets you choose how to open an unknown file. In-game video preview uses FFmpeg on the client’s `PATH`. OGG and common PCM audio have built-in playback, with FFplay and the system player available for other media.
+
+On Windows and Linux the file manager uses `Ctrl+C`, `Ctrl+X` and `Ctrl+V`. On macOS use `⌘C` to copy, `⌘V` to paste, and `⌥⌘V` in the destination folder to move files. The file manager also supports `F2` to rename, `Enter` to open and `F5` to refresh.
+
+**System File Manager** opens the current directory in single-player or a client transfer folder for remote servers. Desktop transfers across devices support regular files. To complete a remote cut after pasting in the desktop file manager, select the pasted file in **Complete system cut** so the IDE can verify it before removing the server copy.
+
 **Menus in the title bar** (*Personalization → Window → Merge menus into the title bar*): the File / Edit / UI & windows / Run menus and the window buttons share the window's title bar row instead of sitting under it.
 
 - **Windows** (on by default): the window keeps its native frame, shadow, resize borders, Aero Snap, dragging and double-click to maximise; only the system caption is replaced by the IDE's own strip with minimize / maximize / close buttons. The empty part of the strip drags the window.
@@ -87,7 +97,7 @@ A server terminal is a shell **on the machine that runs the game server**, equiv
 - Dear ImGui through `io.github.spair:imgui-java-binding:1.92.7.1` with the same-version LWJGL backend and natives for Windows, Linux and macOS. It reuses Minecraft's LWJGL and creates no extra window or GL runtime.
 - ImGui has its own context and draws at the end of the Minecraft frame before the buffer swap; tool viewports use render targets and restore GUI state, projection and framebuffer bindings afterwards.
 - Minecraft's keyboard and mouse callbacks are not replaced; the screen forwards input and clears key state on exit.
-- Fonts are read from the machine; no fonts are distributed. On Linux install Noto Sans CJK and DejaVu Sans Mono, otherwise CJK glyphs may be missing.
+- The JAR includes Noto Sans CJK for the UI and code editor. The editor uses a supported system monospace font when available and otherwise uses ImGui's built-in monospace font.
 - Upstream projects: [imgui-java](https://github.com/SpaiR/imgui-java), [Dear ImGui](https://github.com/ocornut/imgui), [ImGuiColorTextEdit](https://github.com/goossens/ImGuiColorTextEdit) (MIT). No Axiom UI code or assets were copied.
 
 ## Verification

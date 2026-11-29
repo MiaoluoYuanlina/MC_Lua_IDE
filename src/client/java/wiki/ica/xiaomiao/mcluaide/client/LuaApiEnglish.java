@@ -52,6 +52,8 @@ final class LuaApiEnglish {
 		Map.entry("MC.Entity.dismount", "Make an entity leave its current vehicle."),
 		Map.entry("MC.Event.onInterval", "Run a callback every given milliseconds until the script stops."),
 		Map.entry("MC.Event.onBlockBroken", "Listen for a player breaking a block (player UUID, block ID, position, dimension)."),
+		Map.entry("MC.Event.onBlockCreated", "Listen for a new block type at a position, including automatic changes. Player fields are present when a direct player action is identified."),
+		Map.entry("MC.Event.onBlockDestroyed", "Listen for a block being removed or replaced, including automatic changes. Player fields are present when a direct player action is identified."),
 		Map.entry("MC.Event.onPlayerDied", "Listen for player death, including player UUID and death position."),
 		Map.entry("MC.Event.onPlayerRespawned", "Listen for player respawn; check alive to tell a death respawn."),
 		Map.entry("MC.Event.onScriptStopped", "Register cleanup that runs when the script stops."),

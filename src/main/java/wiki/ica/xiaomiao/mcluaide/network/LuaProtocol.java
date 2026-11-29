@@ -149,7 +149,8 @@ public final class LuaProtocol {
 		CREATE_SNAPSHOT,
 		RESTORE_SNAPSHOT,
 		/** Every command of the server with its usage lines, grouped by vanilla and by mod (JSON). */
-		GET_COMMAND_REFERENCE;
+		GET_COMMAND_REFERENCE,
+		FILE_TRANSFER;
 
 		/**
 		 * The number sent on the wire. It is the declaration position, so NEVER reorder or insert constants in the middle:

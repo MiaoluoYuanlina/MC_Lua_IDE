@@ -44,7 +44,7 @@ public final class ServerScriptManager {
 			.getConfigDir().resolve("mc_lua_ide").resolve("scripts").toAbsolutePath().normalize();
 	private static final String STOP_SIGNAL = "__MC_LUA_IDE_STOPPED__";
 	static final List<String> EVENT_NAMES = List.of(
-			"blockPlaced", "blockBroken", "blockAttacked", "blockUsed", "itemUsed",
+			"blockPlaced", "blockBroken", "blockCreated", "blockDestroyed", "blockAttacked", "blockUsed", "itemUsed",
 			"entityAttacked", "entityUsed", "entityLoaded", "entityUnloaded", "entityChangedDimension",
 			"entityDamaged", "entityDied", "entityKilledOther", "equipmentChanged",
 			"projectileHitBlock", "projectileHitEntity",
@@ -1016,6 +1016,11 @@ public final class ServerScriptManager {
 		if (!path.startsWith(SCRIPT_DIRECTORY)) throw new IOException("脚本路径超出脚本目录");
 		ensureNoLinks(path);
 		return path;
+	}
+
+	static Path transferPath(String file) throws IOException {
+		if (!file.endsWith(".lua")) throw new IOException("Lua 目录只支持 .lua 文件");
+		return resolve(file.substring(0, file.length() - 4), true);
 	}
 
 	private static void ensureDirectory() throws IOException {

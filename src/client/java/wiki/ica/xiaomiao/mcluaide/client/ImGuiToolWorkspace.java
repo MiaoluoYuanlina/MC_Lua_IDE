@@ -28,6 +28,8 @@ final class ImGuiToolWorkspace implements AutoCloseable {
     private final DiffPanel diff;
     final TerminalPanel terminal;
     private final AuditLogPanel audit = new AuditLogPanel();
+    final FileDocumentsPanel fileDocuments = new FileDocumentsPanel(() -> open(FileDocumentsPanel.ID));
+    private final ServerFileManagerPanel serverFiles = new ServerFileManagerPanel(fileDocuments);
     private BackupPanel backups;
     private CommandReferencePanel commandReference;
     SearchPanel searchPanel(){return search;}
@@ -53,6 +55,8 @@ final class ImGuiToolWorkspace implements AutoCloseable {
         panes.put(BackupPanel.ID,new Pane(BackupPanel.ID,LuaUiText.text("备份与恢复","Backups"),Boolean.parseBoolean(preferences.getProperty("tool."+BackupPanel.ID,"false"))));
         panes.put(CommandReferencePanel.ID,new Pane(CommandReferencePanel.ID,LuaUiText.text("命令参考","Command reference"),Boolean.parseBoolean(preferences.getProperty("tool."+CommandReferencePanel.ID,"false"))));
         panes.put(AuditLogPanel.ID,new Pane(AuditLogPanel.ID,LuaUiText.text("审计日志","Audit log"),Boolean.parseBoolean(preferences.getProperty("tool."+AuditLogPanel.ID,"false"))));
+        panes.put(ServerFileManagerPanel.ID,new Pane(ServerFileManagerPanel.ID,LuaUiText.text("服务器文件管理器","Server File Manager"),Boolean.parseBoolean(preferences.getProperty("tool."+ServerFileManagerPanel.ID,"false"))));
+        panes.put(FileDocumentsPanel.ID,new Pane(FileDocumentsPanel.ID,LuaUiText.text("文件编辑器","File Editor"),false));
         panes.put(TerminalPanel.ID,new Pane(TerminalPanel.ID,LuaUiText.text("终端","Terminal"),Boolean.parseBoolean(preferences.getProperty("tool."+TerminalPanel.ID,"false"))));
         panes.put("NATIVE_DEBUG",new Pane("NATIVE_DEBUG",LuaUiText.text("调试设置 · F12"),Boolean.parseBoolean(preferences.getProperty("tool.NATIVE_DEBUG","false"))));
         if(!preferences.containsKey("tool.initialized"))for(String id:List.of("FILES","API_DOCS","MANUAL"))panes.get(id).open.set(true);
@@ -109,7 +113,7 @@ final class ImGuiToolWorkspace implements AutoCloseable {
     /** The split view when it is open and focused, so keys and characters go to it instead of the main editor. */
     SplitEditorPane focusedSplit(){return split!=null&&isOpen(SplitEditorPane.ID)&&split.focused()?split:null;}
     private String windowTitle(Pane pane){return pane.title+"###tool_"+pane.id;}
-    void dockDefaults(int left,int right,int bottom){for(var pane:panes.values())if(!pane.id.equals("NATIVE_GAMEVIEW"))imgui.internal.ImGui.dockBuilderDockWindow(windowTitle(pane),switch(pane.id){case "FILES","DATAPACK_FILES","RESOURCE_FILES"->left;case "OUTPUT","VARIABLES","NATIVE_SEARCH","NATIVE_DIFF","NATIVE_TERMINAL","NATIVE_AUDIT"->bottom;default->right;});}
+    void dockDefaults(int left,int right,int bottom){for(var pane:panes.values())if(!pane.id.equals("NATIVE_GAMEVIEW")&&!pane.id.equals(ServerFileManagerPanel.ID))imgui.internal.ImGui.dockBuilderDockWindow(windowTitle(pane),switch(pane.id){case "FILES","DATAPACK_FILES","RESOURCE_FILES"->left;case "OUTPUT","VARIABLES","NATIVE_SEARCH","NATIVE_DIFF","NATIVE_TERMINAL","NATIVE_AUDIT"->bottom;default->right;});}
     void draw(){
         for(var pane:List.copyOf(panes.values())){
             if(!pane.open.get()){motion.reset(pane.id);pane.closing=false;continue;}
@@ -132,7 +136,10 @@ final class ImGuiToolWorkspace implements AutoCloseable {
             boolean visible=ImGui.begin(windowTitle(pane),pane.open,ImGuiWindowFlags.NoCollapse|(owner.layoutLocked()&&pane.docked?ImGuiWindowFlags.NoMove:0)|(pane.id.equals("INSERT")?ImGuiWindowFlags.NoNavInputs:0)); // INSERT moves its own selection; ImGui navigation would add a second highlight and open widgets on Enter
             motion.observe(pane.id);
             pane.docked=ImGui.isWindowDocked();
-            if(visible){if(ImGui.isWindowFocused(ImGuiFocusedFlags.ChildWindows))activePane=pane.id;if(bound!=null)bind(bound);ImGui.pushID(pane.id);if(pane.id.equals("NATIVE_SETTINGS"))nativePanels.settings();else if(pane.id.equals("NATIVE_DEBUG"))nativePanels.debug();else if(pane.id.equals("NATIVE_GAMEVIEW"))gameView.draw();else if(pane.id.equals("NATIVE_OUTLINE"))outline.draw();else if(pane.id.equals("NATIVE_SEARCH"))search.draw();else if(pane.id.equals("NATIVE_DIFF"))diff.draw();else if(pane.id.equals(TerminalPanel.ID))terminal.draw();else if(pane.id.equals(AuditLogPanel.ID))audit.draw();else if(pane.id.equals(WelcomePanel.ID)){if(welcome==null)welcome=new WelcomePanel(owner,preferences);welcome.draw();}else if(pane.id.equals(SplitEditorPane.ID)){if(split==null){split=new SplitEditorPane(owner);split.area().onExtensionCommand(owner::runExtension);}split.draw(owner.openDocuments(),owner.currentDocument());}else if(pane.id.equals(BackupPanel.ID)){if(backups==null)backups=new BackupPanel(owner);backups.draw();}else if(pane.id.equals(CommandReferencePanel.ID)){if(commandReference==null)commandReference=new CommandReferencePanel(owner);commandReference.draw();}else controller.nativeDrawToolImGui(pane.id);
+            if(visible){if(ImGui.isWindowFocused(ImGuiFocusedFlags.ChildWindows))activePane=pane.id;if(bound!=null)bind(bound);ImGui.pushID(pane.id);if(pane.id.equals("NATIVE_SETTINGS"))nativePanels.settings();else if(pane.id.equals("NATIVE_DEBUG"))nativePanels.debug();else if(pane.id.equals("NATIVE_GAMEVIEW"))gameView.draw();else if(pane.id.equals("NATIVE_OUTLINE"))outline.draw();else if(pane.id.equals("NATIVE_SEARCH"))search.draw();else if(pane.id.equals("NATIVE_DIFF"))diff.draw();else if(pane.id.equals(TerminalPanel.ID))terminal.draw();else if(pane.id.equals(AuditLogPanel.ID))audit.draw();else if(pane.id.equals(WelcomePanel.ID)){if(welcome==null)welcome=new WelcomePanel(owner,preferences);welcome.draw();}else if(pane.id.equals(SplitEditorPane.ID)){if(split==null){split=new SplitEditorPane(owner);split.area().onExtensionCommand(owner::runExtension);}split.draw(owner.openDocuments(),owner.currentDocument());}else if(pane.id.equals(BackupPanel.ID)){if(backups==null)backups=new BackupPanel(owner);backups.draw();}else if(pane.id.equals(CommandReferencePanel.ID)){if(commandReference==null)commandReference=new CommandReferencePanel(owner);commandReference.draw();}
+                else if(pane.id.equals(ServerFileManagerPanel.ID))serverFiles.draw();
+                else if(pane.id.equals(FileDocumentsPanel.ID))fileDocuments.draw();
+                else controller.nativeDrawToolImGui(pane.id);
                 // Ctrl+Enter in any insertable window inserts its current content and closes it; a window that validates first closes itself afterwards.
                 if(ImGui.isWindowFocused(ImGuiFocusedFlags.ChildWindows)&&ImGui.getIO().getKeyCtrl()&&(ImGui.isKeyPressed(imgui.flag.ImGuiKey.Enter,false)||ImGui.isKeyPressed(imgui.flag.ImGuiKey.KeypadEnter,false))&&controller.nativeInsertAndClose(pane.id))close(pane.id);
                 ImGui.popID();pane.frames++;pull();}
@@ -185,6 +192,8 @@ final class ImGuiToolWorkspace implements AutoCloseable {
         var legacy=legacyWindow();
         if(legacy!=null){if(release)return legacy.keyReleased(event);if(legacy.keyPressed(event))return true;}
         if(release)return false;
+        if(activePane.equals(ServerFileManagerPanel.ID))return serverFiles.key(event);
+        if(activePane.equals(FileDocumentsPanel.ID))return fileDocuments.key(event);
         var splitView=focusedSplit();if(splitView!=null)return splitView.key(event);
         if(nativePanels.key(event))return true;
         boolean contextual=event.hasControlDown()&&event.key()==GLFW.GLFW_KEY_I||event.key()>=GLFW.GLFW_KEY_F1&&event.key()<=GLFW.GLFW_KEY_F12&&(event.modifiers()&7)!=0;
@@ -219,6 +228,6 @@ final class ImGuiToolWorkspace implements AutoCloseable {
     int frames(String id){return panes.get(id).frames;}
     void focusCode(){if(bound!=null&&!bound.binary())codeArea.focus();}
     void focus(String id){focusNext=id;}
-    @Override public void close(){pull();controller.nativeDispose();if(split!=null)split.close();NativeUi.clear();}
+    @Override public void close(){pull();ImGuiIdeRuntime.inContext(fileDocuments::close);controller.nativeDispose();if(split!=null)split.close();NativeUi.clear();}
     private static final class Pane{final String id,title;final ImBoolean open;int frames;boolean docked,closing;Pane(String id,String title,boolean open){this.id=id;this.title=title;this.open=new ImBoolean(open);}}
 }

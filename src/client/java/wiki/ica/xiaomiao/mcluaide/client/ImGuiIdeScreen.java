@@ -381,7 +381,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         if (!ImGui.beginMainMenuBar()) return;
         if (WindowChrome.active()) ImGui.setCursorPosX(ImGui.getCursorPosX() + WindowChrome.leftInset());
         if (ImGui.beginMenu(tr("文件", "File"))) {
-            tools.menu("FILES"); tools.menu("DATAPACK_FILES"); tools.menu("RESOURCE_FILES"); ImGui.separator();
+            tools.menu("FILES"); tools.menu("DATAPACK_FILES"); tools.menu("RESOURCE_FILES"); tools.menu(ServerFileManagerPanel.ID); ImGui.separator();
             if (ImGui.menuItem(tr("新建 Lua 文件…", "New Lua file…"), "Ctrl+N")) createDialog(ImGuiIdeDocument.Kind.LUA, "file", "");
             if (ImGui.menuItem(tr("保存", "Save"), "Ctrl+S", false, current != null)) save(current);
             if (ImGui.menuItem(tr("全部保存", "Save all"))) saveAll();
@@ -657,7 +657,8 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         return applied;
     }
     private CompletableFuture<Void> saveAll() {
-        return CompletableFuture.allOf(documents.values().stream().filter(d -> d.dirty() || d.saving).map(this::save).toArray(CompletableFuture[]::new));
+        var scripts = CompletableFuture.allOf(documents.values().stream().filter(d -> d.dirty() || d.saving).map(this::save).toArray(CompletableFuture[]::new));
+        return tools == null ? scripts : CompletableFuture.allOf(scripts, tools.fileDocuments.saveAll());
     }
     private void toggleTerminal() {
         if (tools != null && tools.isOpen(TerminalPanel.ID) && tools.terminalCaptures()) tools.close(TerminalPanel.ID);
@@ -996,6 +997,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         closeDocument = doc; switchClassic = classic;
         if (doc != null) doc.capture(); else documents.values().forEach(ImGuiIdeDocument::capture);
         boolean dirty = doc != null ? doc.dirty() || doc.saving : documents.values().stream().anyMatch(d -> d.dirty() || d.saving);
+        if (doc == null && tools != null) dirty |= tools.fileDocuments.hasUnsaved();
         if (dirty) closeRequested = true;
         else ImGuiIdeRuntime.defer(() -> { if (doc == null) leave(classic); else removeDocument(doc); });
     }
@@ -1050,6 +1052,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         ImGui.sameLine(); if (ImGui.button(tr("不保存", "Don't save"))) {
             var target = closeDocument; boolean classic = switchClassic;
             if (target == null && tools != null) tools.controller.nativeDiscardAll();
+            if (target == null && tools != null) tools.fileDocuments.discardAll();
             if (target == null) for (var doc : documents.values()) { if (doc.recoveryId != null) recovery.discard(doc.recoveryId); doc.saved = doc.source; }
             else { if (target.recoveryId != null) recovery.discard(target.recoveryId); target.saved = target.source; }
             ImGui.closeCurrentPopup(); ImGuiIdeRuntime.defer(() -> { if (target == null) leave(classic); else removeDocument(target); });
@@ -1095,6 +1098,13 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
     @Override public void frameRendered() { frameCount++; }
     @Override public void rendererFailed(Throwable error) {
         snapshot();
+        if (error instanceof ImGuiIdeFonts.FontUnavailable) {
+            if (Minecraft.getInstance().player != null) Minecraft.getInstance().player.sendSystemMessage(Component.literal(
+                    tr("新版 IDE 字体校验失败，已切换到使用 Minecraft 字体的经典界面。",
+                            "The native IDE font check failed. The classic editor will use Minecraft's fonts.")));
+            leave(true);
+            return;
+        }
         if (Minecraft.getInstance().player != null) Minecraft.getInstance().player.sendSystemMessage(Component.literal(
                 tr("新版 UI 初始化失败，已保留恢复草稿：", "New UI failed; recovery drafts preserved: ") + ScriptManager.message(error)));
         leave(false);

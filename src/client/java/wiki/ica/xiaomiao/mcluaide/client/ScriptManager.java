@@ -301,6 +301,23 @@ public final class ScriptManager {
 		return result;
 	}
 
+	static CompletableFuture<String> fileTransfer(net.minecraft.client.multiplayer.ClientPacketListener connection,
+			String operation, wiki.ica.xiaomiao.mcluaide.network.LuaFileTransfer.Request file) {
+		CompletableFuture<String> result = new CompletableFuture<>();
+		Minecraft client = Minecraft.getInstance();
+		client.execute(() -> {
+			if (connection == null || connection != client.getConnection()) {
+				result.completeExceptionally(new IllegalStateException("已与服务器断开连接"));
+				return;
+			}
+			request(LuaProtocol.Action.FILE_TRANSFER, operation, wiki.ica.xiaomiao.mcluaide.network.LuaFileTransfer.JSON.toJson(file))
+					.whenComplete((response, error) -> {
+						if (error == null) result.complete(response.data()); else result.completeExceptionally(error);
+					});
+		});
+		return result;
+	}
+
 	public static CompletableFuture<GitConfig> gitConfig() {
 		return request(LuaProtocol.Action.GET_GIT_CONFIG, "", "").thenApply(response -> {
 			String[] parts = response.data().split("\\n", -1);
@@ -746,7 +763,8 @@ public final class ScriptManager {
 			future.completeExceptionally(error);
 			return future;
 		}
-		boolean fileTransfer = LuaProtocol.requestTextLimit(action.id()) == LuaProtocol.MAX_SCRIPT_CHARS
+		boolean fileTransfer = action == LuaProtocol.Action.FILE_TRANSFER
+				|| LuaProtocol.requestTextLimit(action.id()) == LuaProtocol.MAX_SCRIPT_CHARS
 				|| LuaProtocol.responseTextLimit(action.id()) == LuaProtocol.MAX_SCRIPT_CHARS;
 		boolean packWork = action == LuaProtocol.Action.RELOAD_DATAPACKS || action == LuaProtocol.Action.FINISH_SERVER_PACK_UPLOAD
 				|| action == LuaProtocol.Action.SET_SERVER_PACK;

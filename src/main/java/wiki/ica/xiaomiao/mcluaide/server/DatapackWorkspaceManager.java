@@ -270,6 +270,13 @@ final class DatapackWorkspaceManager {
 		return resolve(root(server), name);
 	}
 
+	static Path transferPath(MinecraftServer server, String name) throws IOException {
+		if (!name.contains("/")) throw new IOException("请选择数据包内的文件");
+		Path target = resolve(server, name);
+		if (!editableFileName(name) && !previewFileName(name)) throw new IOException("数据包工作区不支持该文件类型");
+		return target;
+	}
+
 	private static Path resolve(Path datapackRoot, String name) throws IOException {
 		if (GitWorkspaceService.restoring()) throw new IOException("Git 正在恢复工作区，请稍后读取或保存数据包");
 		if (name == null || name.isBlank() || name.length() > 240 || name.contains("\\")) throw new IOException("无效数据包路径");
