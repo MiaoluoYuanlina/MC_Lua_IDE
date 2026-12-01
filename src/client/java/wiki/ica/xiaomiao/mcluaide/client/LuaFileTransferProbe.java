@@ -195,13 +195,13 @@ final class LuaFileTransferProbe {
 		Path path = fixture.resolve("editor.txt");
 		Files.writeString(path, "Minecraft\n");
 		var previous = await(client.submit(() -> client.screen));
-		var ide = await(client.submit(() -> {
-			var screen = new ImGuiIdeScreen(previous, "");
-			client.setScreen(screen);
-			return screen;
-		}));
+		await(client.submit(() -> net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.Type.KEYSYM
+				.getOrCreate(org.lwjgl.glfw.GLFW.GLFW_KEY_U))));
+		awaitCondition(() -> await(client.submit(() -> client.screen instanceof ImGuiIdeScreen screen
+				&& screen.renderedFrames() > 2)), "U did not open and render the ImGui IDE");
+		var ide = await(client.submit(() -> (ImGuiIdeScreen) client.screen));
 		try {
-			awaitCondition(() -> await(client.submit(() -> ide.renderedFrames() > 2)), "IDE window did not render");
+			System.out.println("U key opened and rendered the ImGui IDE");
 			await(client.submit(() -> ide.probeWorkspace().fileDocuments.open(connection, path.toString(), "editor.txt", false)));
 			awaitCondition(() -> await(client.submit(() -> ide.probeWorkspace().fileDocuments.probeText(path.toString()) != null
 					&& ide.probeWorkspace().frames(FileDocumentsPanel.ID) > 2)), "text editor tab did not open");
@@ -215,10 +215,154 @@ final class LuaFileTransferProbe {
 			})));
 			awaitCondition(() -> Files.readString(path).startsWith("中文Minecraft"), "Ctrl+S did not save the file editor tab");
 			System.out.println("File editor game UI probe passed: remote text opened and Ctrl+S wrote the edited file");
+			verifyLiveCollaboration(client, ide, fixture, path);
+			verifyWorkspace(client, ide, fixture);
 		} finally {
 			await(client.submit(() -> client.setScreen(previous)));
 			Files.deleteIfExists(path);
 		}
+	}
+
+	private static void verifyWorkspace(Minecraft client, ImGuiIdeScreen ide, Path fixture) throws Exception {
+		String path = fixture.getFileName().toString().replace("file-transfer-probe-", "workspace-");
+		String initial = "return '工作区'\n";
+		String updated = "return '重新打开后从服务器读取'\n";
+		await(onClient(client, () -> ScriptManager.overwrite(path, initial)));
+		try {
+			await(client.submit(() -> ide.open(ImGuiIdeDocument.Kind.LUA, path, true)));
+			awaitCondition(() -> await(client.submit(() -> ide.probeCurrent() != null
+					&& ide.probeCurrent().path.equals(path) && ide.probeCurrent().source.equals(initial))),
+					"workspace fixture Lua tab did not open");
+			var saved = await(client.submit(() -> {
+				var snapshot = new java.util.concurrent.atomic.AtomicReference<IdeWorkspaces.Workspace>();
+				ImGuiIdeRuntime.inContext(() -> {
+					try {
+						ide.saveWorkspace("游戏内测试");
+						snapshot.set(ide.loadWorkspace("游戏内测试"));
+					} catch (java.io.IOException error) { throw new java.io.UncheckedIOException(error); }
+				});
+				return snapshot.get();
+			}));
+			require(saved.tabs().active().equals("lua:" + path), "workspace did not save the active Lua tab");
+			var remaining = saved.tabs().documents().stream().filter(doc -> !doc.name().equals(path)).toList();
+			var hidden = new IdeWorkspaces.Workspace("游戏内测试（隐藏脚本）", saved.layout(), saved.windows(),
+					new LuaIdeSession.State(remaining, ""));
+			await(client.submit(() -> ide.queueWorkspaceRestore(hidden)));
+			awaitCondition(() -> await(client.submit(() -> ide.openDocuments().stream().noneMatch(doc -> doc.path.equals(path)))),
+					"workspace did not close the excluded Lua tab");
+			await(onClient(client, () -> ScriptManager.overwrite(path, updated)));
+			await(client.submit(() -> ide.queueWorkspaceRestore(saved)));
+			awaitCondition(() -> await(client.submit(() -> ide.probeCurrent() != null
+					&& ide.probeCurrent().path.equals(path) && ide.probeCurrent().source.equals(updated))),
+					"workspace did not reopen the tab and read the current Lua source");
+			System.out.println("In-world workspace probe passed: saved the active tab, switched layouts, and reopened the Lua script from the server");
+		} finally {
+			await(onClient(client, () -> ScriptManager.delete(path)));
+		}
+	}
+
+	private static void verifyLiveCollaboration(Minecraft client, ImGuiIdeScreen ide, Path fixture, Path host) throws Exception {
+		String name = fixture.getFileName() + "-collab";
+		var lua = wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.Kind.LUA;
+		String original = "return 1\n", automatic = "-- 自动保存\n" + original;
+		await(onClient(client, () -> ScriptManager.overwrite(name, original)));
+		try {
+			require(!await(client.submit(CollaborationClient::enabled)), "collaboration default is off");
+			try {
+				await(onClient(client, () -> ScriptManager.collaborationSave(lua, name, original, automatic)));
+				throw new AssertionError("server accepted a live save while disabled");
+			} catch (ExecutionException expected) { }
+			await(onClient(client, () -> ScriptManager.collaborationConfig(true)));
+			awaitCondition(() -> await(client.submit(CollaborationClient::enabled)), "server toggle did not reach client");
+			await(client.submit(() -> ide.open(ImGuiIdeDocument.Kind.LUA, name, true)));
+			awaitCondition(() -> await(client.submit(() -> ide.openDocuments().stream()
+					.anyMatch(doc -> doc.path.equals(name) && doc.backend != null))), "Lua collaboration tab did not open");
+			var document = await(client.submit(() -> ide.openDocuments().stream()
+					.filter(doc -> doc.path.equals(name)).findFirst().orElseThrow()));
+			await(client.submit(() -> ImGuiIdeRuntime.inContext(() -> document.insert("-- 自动保存\n"))));
+			awaitCondition(() -> automatic.equals(wiki.ica.xiaomiao.mcluaide.server.ServerScriptManager.read(name)),
+					"Lua was not saved without Ctrl+S");
+			awaitCondition(() -> await(client.submit(() -> document.saved.equals(automatic))), "Lua save acknowledgement not applied");
+			require(await(client.submit(() -> CollaborationClient.latest(lua, name) == null)), "the editing player received their own hint");
+			try {
+				await(onClient(client, () -> ScriptManager.collaborationSave(lua, name, original, "stale draft")));
+				throw new AssertionError("stale collaboration save changed the file");
+			} catch (ExecutionException expected) {
+				require(ScriptManager.isConflict(expected), "server did not identify the stale save");
+			}
+			String fromPeer = automatic.replace("return 1", "return 2");
+			await(onClient(client, () -> ScriptManager.collaborationSave(lua, name, automatic, fromPeer)));
+			await(client.submit(() -> CollaborationClient.receive(
+					new wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.Change(lua, name, "Peer", fromPeer))));
+			awaitCondition(() -> await(client.submit(() -> document.source.equals(fromPeer) && document.collaborationHighlight != null
+					&& "Peer".equals(document.collaborationHighlight.author()))),
+					"an incoming edit did not update the editor and author");
+			require(await(client.submit(() -> document.collaborationHighlight.nextLine(0) == 1
+					&& document.collaborationHighlight.nextLine(2) == -1)), "a peer edit should highlight only its changed line");
+			await(client.submit(() -> {
+				String peer = document.collaborationHighlight.author();
+				int fallback = ide.collaborationDefaultColor(), custom = 0x705588CC;
+				try {
+					require(CollaborationColors.save(peer, custom)
+							&& CollaborationColors.background(peer, fallback) == custom, "peer color did not apply to an existing highlight");
+					require(CollaborationColors.cursor(custom) == 0xFFAA7733, "custom peer caret does not use the inverse color");
+				} finally {
+					require(CollaborationColors.save(peer, null)
+							&& CollaborationColors.background(peer, fallback) == fallback, "peer color reset did not restore the default");
+				}
+				String hash = wiki.ica.xiaomiao.mcluaide.network.LuaTextChanges.hash(document.saved);
+				for (int offset : new int[] {2, 7}) {
+					EditPresenceClient.receive("{\"others\":[{\"kind\":\"lua\",\"path\":\"" + name
+							+ "\",\"player\":\"Peer\",\"dirty\":false,\"cursor\":" + offset + ",\"base\":\"" + hash + "\"}]}");
+					require(EditPresenceClient.carets("lua", name, document.source, document.saved)
+							.equals(List.of(new EditPresenceClient.RemoteCaret("Peer", offset))),
+							"incoming caret did not move to the new position");
+				}
+			}));
+			var hovered = NativeCodeArea.class.getDeclaredField("collaborationHovered");
+			hovered.setAccessible(true);
+			await(client.submit(() -> ImGuiIdeRuntime.inContext(() -> {
+				try { hovered.set(ide.probeWorkspace().codeArea, document); }
+				catch (IllegalAccessException failure) { throw new AssertionError(failure); }
+				require(ide.keyPressed(new net.minecraft.client.input.KeyEvent(org.lwjgl.glfw.GLFW.GLFW_KEY_ESCAPE, 0, 0)),
+						"ESC did not consume the collaboration hint");
+				require(document.collaborationHighlight == null && CollaborationClient.latest(lua, name).dismissed()
+						&& client.screen == ide, "ESC should dismiss only the current highlight");
+			})));
+			await(client.submit(() -> ImGuiIdeRuntime.inContext(() -> {
+				var editor = ide.probeWorkspace().fileDocuments.probeText(host.toString());
+				editor.setCursor(0, 0);
+				editor.replaceTextInCurrentCursor("自动");
+			})));
+			awaitCondition(() -> Files.readString(host).startsWith("自动中文Minecraft"),
+					"server file editor was not saved without Ctrl+S");
+			verifyCollaborationPackFiles(client, fixture.getFileName().toString().replace('-', '_'));
+			System.out.println("Live collaboration probe passed: off by default, replicated toggle, Lua and host autosave, stale save, and incoming source/author");
+		} finally {
+			await(onClient(client, () -> ScriptManager.collaborationConfig(false)));
+			await(onClient(client, () -> ScriptManager.delete(name)));
+		}
+	}
+
+	private static void verifyCollaborationPackFiles(Minecraft client, String name) throws Exception {
+		var datapack = wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.Kind.DATAPACK;
+		var resourcepack = wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.Kind.RESOURCEPACK;
+		await(onClient(client, () -> ScriptManager.createDatapack(name)));
+		String dataJson = name + "/data/" + name + "/tags/item/collab.json";
+		try {
+			await(onClient(client, () -> ScriptManager.createDatapackFile(dataJson, "{}")));
+			await(onClient(client, () -> ScriptManager.collaborationSave(datapack, dataJson, "{}", "{\n")));
+			require(await(onClient(client, () -> ScriptManager.readDatapackFile(dataJson))).equals("{\n"),
+					"datapack collaborative edits must preserve in-progress text");
+		} finally {
+			await(onClient(client, () -> ScriptManager.deleteDatapackPath(name)));
+		}
+		String resource = name + "/assets/" + name + "/lang/test.lang";
+		await(onClient(client, () -> ScriptManager.collaborationSave(resourcepack, resource, "", "hello=你好")));
+		require(await(onClient(client, () -> ScriptManager.collaborationResource(resource))).equals("hello=你好"),
+				"resource source did not persist on the server");
+		require(await(onClient(client, ScriptManager::collaborationResources)).stream()
+				.anyMatch(file -> !file.directory() && file.path().equals(resource)), "shared resource is absent from the explorer");
 	}
 
 	private static void awaitCondition(Checked condition, String error) throws Exception {

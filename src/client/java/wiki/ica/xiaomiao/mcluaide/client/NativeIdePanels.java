@@ -13,6 +13,8 @@ final class NativeIdePanels {
     private ServerAccessSettingsScreen access;
     private LuaDebugKeyBindings.Action listening;
     private String notice="";
+    private boolean collaborationPending;
+    private String collaborationError = "";
     private final HudLayoutEditor layoutEditor=new HudLayoutEditor();
     NativeIdePanels(ImGuiIdeScreen owner){this(owner,owner::openTool);}
     NativeIdePanels(net.minecraft.client.gui.screens.Screen owner,java.util.function.Consumer<String> opener){this.owner=owner;this.opener=opener;}
@@ -21,12 +23,39 @@ final class NativeIdePanels {
         if(ImGui.beginTabBar("server_settings")){
             if(ImGui.beginTabItem(LuaUiText.text("Lua 限制"))){limits.renderImGui();ImGui.endTabItem();}
             if(ImGui.beginTabItem(LuaUiText.text("服务器接入"))){access.renderImGui();ImGui.endTabItem();}
+            if (ImGui.beginTabItem(LuaUiText.text("多人协作", "Collaboration"))) {
+                collaboration();
+                ImGui.endTabItem();
+            }
             if(ImGui.beginTabItem("MCP")){
                 ImGui.textWrapped(LuaUiText.text("MCP 让外部 AI 工具通过本机令牌读取/修改 Lua 文件，并可选运行脚本。服务端与客户端各有独立开关，默认关闭。"));
                 NativeUi.action("服务端 MCP 配置",()->opener.accept("EXT:"+LuaMcpWindow.SERVER_ID));ImGui.sameLine();
                 NativeUi.action("客户端 MCP 配置",()->opener.accept("EXT:"+LuaMcpWindow.CLIENT_ID));ImGui.endTabItem();}
             ImGui.endTabBar();
         }
+    }
+
+    private void collaboration() {
+        boolean available = CollaborationClient.supported();
+        boolean enabled = CollaborationClient.enabled();
+        ImGui.beginDisabled(!available || collaborationPending);
+        boolean next = NativeUi.check(LuaUiText.text("多人协作模式", "Collaborative editing"), enabled);
+        ImGui.endDisabled();
+        if (next != enabled && available) {
+            collaborationPending = true;
+            collaborationError = "";
+            var client = Minecraft.getInstance();
+            var connection = client.getConnection();
+            ScriptManager.collaborationConfig(next).whenComplete((response, error) -> client.execute(() -> {
+                collaborationPending = false;
+                if (connection != client.getConnection()) return;
+                if (error != null) collaborationError = ScriptManager.message(error);
+            }));
+        }
+        ImGui.textWrapped(available
+                ? LuaUiText.text("更改会自动保存到服务器，并同步给其他管理员。", "Edits are automatically saved to the server and shared with other administrators.")
+                : LuaUiText.text("服务器尚未提供多人协作模式。", "This server has not advertised collaborative editing."));
+        NativeUi.status(collaborationError);
     }
 
     // ---- F12 page ------------------------------------------------------------------------------------------------------

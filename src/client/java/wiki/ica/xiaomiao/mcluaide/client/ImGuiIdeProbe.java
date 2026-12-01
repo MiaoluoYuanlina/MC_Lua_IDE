@@ -4,6 +4,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
+import imgui.ImGui;
+import imgui.flag.ImGuiKey;
+import imgui.type.ImInt;
+import imgui.type.ImString;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL30;
@@ -24,6 +28,9 @@ final class ImGuiIdeProbe {
     private static String pack, pngPath;
     private static ImGuiIdeDocument pngDocument;
     private static int extensionTicks, extensionStart, extensionBaseline;
+    private static IdeWorkspaces.Workspace savedWorkspace;
+    private static ImGuiIdeDocument savedActiveTab, retainedDraft;
+    private static String retainedDraftSource;
     private static boolean extensionDisposed;
     private static String screenshotName = "imgui-ui.png";
     static boolean capture;
@@ -33,6 +40,8 @@ final class ImGuiIdeProbe {
     static void tick(Minecraft client) {
         if (++ticks > 1800) throw new IllegalStateException("ImGui probe timed out at stage " + stage);
         if (stage == 0 && client.screen instanceof TitleScreen && ticks > 60) {
+            // Keep the bottom dock tall enough for the terminal geometry assertions.
+            GLFW.glfwSetWindowSize(client.getWindow().handle(), 1280, 800);
             client.options.languageCode = "zh_cn";
             originalContext = imgui.ImGui.getCurrentContext();
             otherContext = imgui.ImGui.createContext();
@@ -74,8 +83,15 @@ final class ImGuiIdeProbe {
             document = new ImGuiIdeDocument(ImGuiIdeDocument.Kind.LUA, "ui_smoke", "-- 中文 / 日本語\nlocal level = 5\nprint(level)\n");
             screen.probeDocument(document); client.setScreen(screen); stage = 1;
         } else if (stage == 1 && screen.renderedFrames() > 25) {
-            require(client.screen == screen && ImGuiIdeRuntime.available(), "new UI fell back to classic");
+            require(client.screen == screen && ImGuiIdeRuntime.available(), "ImGui IDE failed to open");
             require(imgui.ImGui.getCurrentContext().ptr == otherContext.ptr, "IDE did not restore the other mod's ImGui context");
+            var logs = java.util.List.of("加载完成", "[ERROR] 文件不存在", "[error] Timeout");
+            require(NativeUi.matchingLogLines(logs, " [Error] ").equals(logs.subList(1, 3)),
+                    "log search should match literal text regardless of case and preserve order");
+            require(NativeUi.matchingLogLines(logs, "文件").equals(java.util.List.of(logs.get(1))), "log search did not match Chinese");
+            require(NativeUi.matchingLogLines(logs, "unknown").isEmpty() && NativeUi.matchingLogLines(logs, "").equals(logs),
+                    "clearing an unmatched log search did not reveal all lines");
+            verifyLogCopy(logs);
             ImGuiIdeRuntime.inContext(() -> {
                 var standalone = new ImGuiIdeDocument(ImGuiIdeDocument.Kind.LUA, "native_widget", "local value = 5\n");
                 var editor = standalone.widget();
@@ -109,7 +125,7 @@ final class ImGuiIdeProbe {
                 screen.charTyped(new CharacterEvent('测'));
                 screen.charTyped(new CharacterEvent('试'));
             });
-            stage = 2;
+            stage = Boolean.getBoolean("mc_lua_ide.workspaceProbe") ? 7 : 2;
         } else if (stage == 2 && screen.renderedFrames() > 55) {
             ImGuiIdeRuntime.inContext(() -> {
                 document.capture(); require(document.source.contains("测试"), "character input did not reach native editor");
@@ -257,7 +273,8 @@ final class ImGuiIdeProbe {
             var tab = TerminalPanel.current();
             String all = tab.emulator.text(0, 0, tab.emulator.totalLines() - 1, tab.emulator.cols() - 1);
             require(all.contains("probe-term-ok"), "typed command output reached the terminal screen, got: " + all);
-            require(tab.emulator.cols() > 20 && tab.emulator.rows() > 3, "the terminal grid follows the pane size");
+            require(tab.emulator.cols() > 20 && tab.emulator.rows() > 3,
+                    "the terminal grid follows the pane size: " + tab.emulator.cols() + "×" + tab.emulator.rows());
             capture=true; nextFrame=screen.renderedFrames()+12; stage=62;
         } else if (stage == 62 && screen.renderedFrames() > nextFrame) {
             screen.keyPressed(new KeyEvent(GLFW.GLFW_KEY_ESCAPE, 0, 0));
@@ -300,7 +317,7 @@ final class ImGuiIdeProbe {
             workspace.close(SplitEditorPane.ID); workspace.close(WelcomePanel.ID); workspace.close(AuditLogPanel.ID); workspace.close(BackupPanel.ID);
             // API documentation code box: Chinese text next to ASCII, and a line longer than the box.
             try {
-                var overlayField = LuaIdeScreen.class.getDeclaredField("apiDocsOverlay"); overlayField.setAccessible(true);
+                var overlayField = LuaIdeController.class.getDeclaredField("apiDocsOverlay"); overlayField.setAccessible(true);
                 Object overlay = overlayField.get(workspace.controller);
                 var selectedField = overlay.getClass().getDeclaredField("selected"); selectedField.setAccessible(true);
                 selectedField.set(overlay, LuaApiDocumentation.allEntries().stream().filter(e -> e.symbol().equals("MC.Block.fill")).findFirst().orElseThrow());
@@ -316,7 +333,51 @@ final class ImGuiIdeProbe {
             require(client.screen==screen && ImGuiIdeRuntime.available(),"300% UI scale failed");
             screen.probeScale(100); nextFrame=screen.renderedFrames()+15; stage=7;
         } else if (stage == 7 && !capture && screen.renderedFrames() > nextFrame) {
-            screen.onClose(); stage = 4;
+            if (Boolean.getBoolean("mc_lua_ide.workspaceProbe")) {
+                screen.probeWorkspace().close("API_DOCS");
+                screen.probeWorkspace().open(ServerFileManagerPanel.ID);
+                nextFrame = screen.renderedFrames() + 12;
+                stage = 80;
+            } else {
+                screen.onClose();
+                stage = 4;
+            }
+        } else if (stage == 80 && screen.renderedFrames() > nextFrame) {
+            ImGuiIdeRuntime.inContext(() -> {
+                var tools = screen.probeWorkspace();
+                String name = tools.title(ServerFileManagerPanel.ID) + "###tool_" + ServerFileManagerPanel.ID;
+                require(imgui.internal.ImGui.findWindowByName(name) != null, "workspace fixture window was not created");
+                savedActiveTab = screen.probeCurrent();
+                retainedDraft = screen.openDocuments().stream().filter(ImGuiIdeDocument::dirty).findFirst().orElseThrow();
+                retainedDraftSource = retainedDraft.source;
+                try {
+                    screen.saveWorkspace("测试工作区");
+                    savedWorkspace = screen.loadWorkspace("测试工作区");
+                } catch (java.io.IOException error) { throw new IllegalStateException(error); }
+                String[] coordinates = workspacePosition(savedWorkspace.layout()).substring(4).split(",");
+                imgui.ImGui.setWindowPos(name, Integer.parseInt(coordinates[0]) + 55, Integer.parseInt(coordinates[1]) + 31);
+                require(!workspacePosition(imgui.ImGui.saveIniSettingsToMemory()).equals(workspacePosition(savedWorkspace.layout())),
+                        "workspace fixture window did not move");
+                tools.close(ServerFileManagerPanel.ID);
+                tools.open("API_DOCS");
+                screen.probeDocument(new ImGuiIdeDocument(ImGuiIdeDocument.Kind.LUA, "workspace_extra", "return true"));
+                screen.queueWorkspaceRestore(savedWorkspace);
+            });
+            nextFrame = screen.renderedFrames() + 12;
+            stage = 81;
+        } else if (stage == 81 && screen.renderedFrames() > nextFrame) {
+            ImGuiIdeRuntime.inContext(() -> {
+                var tools = screen.probeWorkspace();
+                require(tools.isOpen(ServerFileManagerPanel.ID) && !tools.isOpen("API_DOCS"), "workspace visibility was not restored");
+                require(screen.probeCurrent() == savedActiveTab && screen.openDocuments().stream().noneMatch(doc -> doc.path.equals("workspace_extra")),
+                        "workspace did not restore active and open tabs");
+                require(workspacePosition(imgui.ImGui.saveIniSettingsToMemory()).equals(workspacePosition(savedWorkspace.layout())),
+                        "workspace did not restore the floating window position");
+                require(screen.openDocuments().contains(retainedDraft) && retainedDraft.dirty()
+                        && retainedDraft.source.equals(retainedDraftSource), "restoring a retained tab discarded its draft");
+            });
+            client.setScreen(new TitleScreen());
+            stage = 5;
         } else if (stage == 4 && screen.renderedFrames() > 100) {
             require(client.screen == screen, "dirty close lost unsaved source");
             // Forced replacement must still retain an independently recoverable draft.
@@ -332,6 +393,13 @@ final class ImGuiIdeProbe {
             McLuaIdeMod.LOGGER.info("IMGUI_PROBE_OK {} checks", checks);
             client.stop(); stage = 6;
         }
+    }
+
+    private static String workspacePosition(String layout) {
+        String section = "[Window][tool_" + ServerFileManagerPanel.ID + "]\n";
+        int start = layout.indexOf(section);
+        require(start >= 0, "workspace fixture window settings are missing");
+        return layout.substring(start + section.length()).lines().findFirst().orElseThrow();
     }
     /**
      * The probe has no world, so the game picture would be empty. Paint a known pattern into the main render target
@@ -419,9 +487,69 @@ final class ImGuiIdeProbe {
             area.setSearch("print", "", false);
         });
     }
-    private static String selected(LuaIdeScreen controller, ImGuiIdeDocument doc) {
+    private static String selected(LuaIdeController controller, ImGuiIdeDocument doc) {
         int a = controller.nativeAnchor(), b = controller.nativeCursor();
         return doc.source.substring(Math.min(a, b), Math.max(a, b));
+    }
+    private static void verifyLogCopy(java.util.List<String> lines) {
+        var previous = ImGui.getCurrentContext();
+        var context = ImGui.createContext();
+        ImGui.setCurrentContext(context);
+        try {
+            var io = ImGui.getIO();
+            io.setIniFilename(null);
+            io.setDisplaySize(420, 240);
+            io.setConfigMacOSXBehaviors(false);
+            String[] clipboard = {""};
+            io.setSetClipboardTextFn(new imgui.callback.ImStrConsumer() {
+                @Override public void accept(String text) { clipboard[0] = text; }
+            });
+            io.setGetClipboardTextFn(new imgui.callback.ImStrSupplier() {
+                @Override public String get() { return clipboard[0]; }
+            });
+            ImGuiIdeFonts.install(io);
+            io.getFonts().getTexDataAsRGBA32(new ImInt(), new ImInt());
+            io.getFonts().setTexID(1);
+            var buffer = new ImString(256);
+            Runnable frame = () -> {
+                ImGui.newFrame();
+                ImGui.setNextWindowPos(0, 0);
+                ImGui.setNextWindowSize(420, 240);
+                ImGui.begin("Log copy probe", imgui.flag.ImGuiWindowFlags.NoTitleBar);
+                NativeUi.log("##probe_log", lines, "[error]", false, buffer);
+                ImGui.end();
+                ImGui.render();
+            };
+            frame.run();
+            io.addMousePosEvent(38, 36);
+            frame.run();
+            io.addMouseButtonEvent(0, true);
+            frame.run();
+            io.addMouseButtonEvent(0, false);
+            frame.run();
+            io.addKeyEvent(ImGuiKey.ImGuiMod_Ctrl, true);
+            tapLogKey(frame, ImGuiKey.Home);
+            io.addKeyEvent(ImGuiKey.ImGuiMod_Ctrl, false);
+            io.addKeyEvent(ImGuiKey.ImGuiMod_Shift, true);
+            tapLogKey(frame, ImGuiKey.End);
+            io.addKeyEvent(ImGuiKey.ImGuiMod_Shift, false);
+            io.addKeyEvent(ImGuiKey.ImGuiMod_Ctrl, true);
+            tapLogKey(frame, ImGuiKey.C);
+            require(lines.get(1).equals(ImGui.getClipboardText()), "copy did not use the selected Unicode log text");
+            tapLogKey(frame, ImGuiKey.A);
+            tapLogKey(frame, ImGuiKey.C);
+            require(String.join("\n", lines.subList(1, 3)).equals(ImGui.getClipboardText()), "select all copied lines hidden by the filter");
+        } finally {
+            ImGui.destroyContext(context);
+            ImGui.setCurrentContext(previous);
+        }
+    }
+    private static void tapLogKey(Runnable frame, int key) {
+        var io = ImGui.getIO();
+        io.addKeyEvent(key, true);
+        frame.run();
+        io.addKeyEvent(key, false);
+        frame.run();
     }
     static void screenshot(Minecraft client) {
         if (!capture) return; capture = false;
@@ -442,7 +570,7 @@ final class ImGuiIdeProbe {
     }
     private static void require(boolean condition, String text) { checks++; if (!condition) throw new AssertionError(text); }
     private static Object call(String name, Class<?>[] types, Object... arguments) {
-        try { var method=LuaIdeScreen.class.getDeclaredMethod(name,types); method.setAccessible(true); return method.invoke(screen.probeWorkspace().controller,arguments); }
+        try { var method=LuaIdeController.class.getDeclaredMethod(name,types); method.setAccessible(true); return method.invoke(screen.probeWorkspace().controller,arguments); }
         catch(Exception error){throw new IllegalStateException(error);}
     }
 }

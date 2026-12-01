@@ -55,6 +55,7 @@ public final class LuaPersonalizationSettings {
 	int cursorColor = 0xFFE6F3FF;
 	String backgroundFile = "";
 	int backgroundOpacity = 45;
+	int collaborationColor = 0x70742DB0;
 	BackgroundFit backgroundFit = BackgroundFit.COVER;
 	BackgroundAlignment backgroundAlignment = BackgroundAlignment.CENTER;
 	boolean resizeDockWhenLocked;
@@ -73,6 +74,7 @@ public final class LuaPersonalizationSettings {
 		copy.cursorShape = cursorShape; copy.cursorBlink = cursorBlink;
 		copy.cursorWidth = cursorWidth; copy.cursorColor = cursorColor;
 		copy.backgroundFile = backgroundFile; copy.backgroundOpacity = backgroundOpacity;
+		copy.collaborationColor = collaborationColor;
 		copy.backgroundFit = backgroundFit; copy.backgroundAlignment = backgroundAlignment;
 		copy.resizeDockWhenLocked = resizeDockWhenLocked; copy.integratedTitleBar = integratedTitleBar;
 		copy.windowShortcuts = windowShortcuts.copy();
@@ -114,6 +116,9 @@ public final class LuaPersonalizationSettings {
 			value.cursorColor = colorValue(properties.getProperty("cursorColor"), value.cursorColor);
 			value.backgroundFile = safeBackgroundName(properties.getProperty("backgroundFile", ""));
 			value.backgroundOpacity = intValue(properties, "backgroundOpacity", 0, 80, value.backgroundOpacity);
+			String collaborationColor = properties.getProperty("collaborationColor");
+			if (collaborationColor != null && collaborationColor.matches("[0-9a-fA-F]{1,8}"))
+				value.collaborationColor = Integer.parseUnsignedInt(collaborationColor, 16);
 			value.backgroundFit = enumValue(BackgroundFit.class, properties.getProperty("backgroundFit"), value.backgroundFit);
 			value.backgroundAlignment = enumValue(BackgroundAlignment.class,
 					properties.getProperty("backgroundAlignment"), value.backgroundAlignment);
@@ -148,6 +153,7 @@ public final class LuaPersonalizationSettings {
 		properties.setProperty("cursorColor", Integer.toHexString(cursorColor));
 		properties.setProperty("backgroundFile", safeBackgroundName(backgroundFile));
 		properties.setProperty("backgroundOpacity", Integer.toString(backgroundOpacity));
+		properties.setProperty("collaborationColor", Integer.toHexString(collaborationColor));
 		properties.setProperty("backgroundFit", backgroundFit.name());
 		properties.setProperty("backgroundAlignment", backgroundAlignment.name());
 		properties.setProperty("resizeDockWhenLocked", Boolean.toString(resizeDockWhenLocked));

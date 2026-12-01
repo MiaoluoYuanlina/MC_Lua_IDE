@@ -208,14 +208,6 @@ final class LuaIntegrationProbe {
 			if (!started) { started = true; runTextJsonProbe(); }
 			return;
 		}
-		if ("true".equalsIgnoreCase(System.getenv("MC_LUA_IDE_PERSONALIZATION_TEST"))) {
-			if (!started) { started = true; runPersonalizationProbe(); }
-			return;
-		}
-		if ("true".equalsIgnoreCase(System.getenv("MC_LUA_IDE_DOUBLE_CLICK_TEST"))) {
-			if (!started) { started = true; runDoubleClickProbe(); }
-			return;
-		}
 		if ("true".equalsIgnoreCase(System.getenv("MC_LUA_IDE_COMPONENT_TREE_TEST"))) {
 			if (!started) { started = true; runComponentTreeProbe(); }
 			return;
@@ -533,7 +525,7 @@ final class LuaIntegrationProbe {
 						McLuaIdeMod.LOGGER.error("MC Lua IDE integration probe could not remove its temporary script");
 					} else {
 						McLuaIdeMod.LOGGER.info("MC Lua IDE integration probe passed: component catalog/validation, dynamic registry ID search, UI dialogs, syntax and API diagnostics, precise ranges, permissions, global limits, danger switches, sandbox files, timeout, output and stop");
-						runUiSmoke();
+						runCanvasOnlyProbe();
 					}
 				});
 	}
@@ -640,110 +632,6 @@ final class LuaIntegrationProbe {
 				if (!screenshotPending && "true".equalsIgnoreCase(System.getenv("MC_LUA_IDE_PROBE_EXIT")))
 					client.stop();
 			}
-		});
-	}
-
-	private static void runPersonalizationProbe() {
-		Minecraft client = Minecraft.getInstance();
-		client.execute(() -> {
-			Screen previous = client.screen;
-			java.nio.file.Path temporary = null;
-			try {
-				LuaPersonalizationSettings draft = LuaPersonalizationSettings.load();
-				draft.fontFace = LuaPersonalizationSettings.FontFace.UNIFORM;
-				draft.fontPercent = 140;
-				draft.lineHeight = 1.3F;
-				draft.cellWidth = 1.2F;
-				draft.cursorShape = LuaPersonalizationSettings.CursorShape.BLOCK;
-				draft.syntaxColors.put(LuaSyntaxHighlighter.ColorRole.KEYWORD, 0xFF6699);
-				draft.syntaxColors.put(LuaSyntaxHighlighter.ColorRole.COMMENT, 0x76CE8A);
-				java.nio.file.Path example = client.gameDirectory.toPath().resolve("screenshots/ui-canvas-probe.png");
-				if (java.nio.file.Files.isRegularFile(example)) {
-					java.nio.file.Files.createDirectories(LuaPersonalizationSettings.BACKGROUNDS);
-					temporary = LuaPersonalizationSettings.BACKGROUNDS.resolve("_appearance_probe.png");
-					java.nio.file.Files.copy(example, temporary, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-					draft.backgroundFile = temporary.getFileName().toString();
-				}
-				LuaIdeScreen ide = new LuaIdeScreen(previous, "test");
-				ide.setPersonalization(draft);
-				client.setScreen(ide);
-				LuaPersonalizationScreen settings = new LuaPersonalizationScreen(ide, draft);
-				client.setScreen(settings);
-				settings.showSyntaxColorsForTesting();
-				java.nio.file.Path created = temporary;
-				CompletableFuture.delayedExecutor(1200, TimeUnit.MILLISECONDS).execute(() -> client.execute(() -> {
-					try {
-						if (client.screen != settings) throw new IllegalStateException("Personalization page closed early");
-						net.minecraft.client.Screenshot.grab(client.gameDirectory, "personalization-probe.png",
-								client.getMainRenderTarget(), 1,
-								message -> McLuaIdeMod.LOGGER.info("Personalization screenshot: {}", message.getString()));
-						client.setScreen(ide);
-					} catch (Exception | AssertionError error) {
-						McLuaIdeMod.LOGGER.error("MC Lua IDE personalization probe failed", error);
-						finishPersonalizationProbe(client, previous, created);
-						return;
-					}
-					CompletableFuture.delayedExecutor(300, TimeUnit.MILLISECONDS).execute(() -> client.execute(() -> {
-						try {
-							if (client.screen != ide) throw new IllegalStateException("IDE preview closed early");
-							net.minecraft.client.Screenshot.grab(client.gameDirectory, "personalization-editor-probe.png",
-									client.getMainRenderTarget(), 1,
-									message -> McLuaIdeMod.LOGGER.info("Personalization editor screenshot: {}", message.getString()));
-							ide.verifyDoubleClickForTesting();
-							McLuaIdeMod.LOGGER.info("MC Lua IDE personalization probe passed: page, uniform font, text metrics, background, cursor and selection");
-						} catch (Exception | AssertionError error) {
-							McLuaIdeMod.LOGGER.error("MC Lua IDE personalization probe failed", error);
-						} finally {
-							finishPersonalizationProbe(client, previous, created);
-						}
-					}));
-				}));
-			} catch (Exception error) {
-				McLuaIdeMod.LOGGER.error("MC Lua IDE personalization setup failed", error);
-				client.setScreen(previous);
-				if (temporary != null) try { java.nio.file.Files.deleteIfExists(temporary); }
-				catch (Exception ignored) { }
-				if ("true".equalsIgnoreCase(System.getenv("MC_LUA_IDE_PROBE_EXIT"))) client.stop();
-			}
-		});
-	}
-
-	private static void finishPersonalizationProbe(Minecraft client, Screen previous, java.nio.file.Path created) {
-		client.setScreen(previous);
-		if (created != null) try { java.nio.file.Files.deleteIfExists(created); }
-		catch (Exception error) { McLuaIdeMod.LOGGER.warn("Could not remove probe background {}", created, error); }
-		if ("true".equalsIgnoreCase(System.getenv("MC_LUA_IDE_PROBE_EXIT"))) client.stop();
-	}
-
-	private static void runDoubleClickProbe() {
-		Minecraft client = Minecraft.getInstance();
-		client.execute(() -> {
-			Screen previous = client.screen;
-			LuaIdeScreen screen = new LuaIdeScreen(previous, "test");
-			client.setScreen(screen);
-			try {
-				screen.verifyDoubleClickForTesting();
-				McLuaIdeMod.LOGGER.info("MC Lua IDE double-click selection probe passed: Player and 5");
-			} catch (Exception | AssertionError error) {
-				McLuaIdeMod.LOGGER.error("MC Lua IDE double-click selection probe failed", error);
-			} finally {
-				client.setScreen(previous);
-				if ("true".equalsIgnoreCase(System.getenv("MC_LUA_IDE_PROBE_EXIT"))) client.stop();
-			}
-		});
-	}
-
-	private static void runUiSmoke() {
-		Minecraft client = Minecraft.getInstance();
-		client.execute(() -> {
-			Screen previous = client.screen;
-			LuaIdeScreen screen = new LuaIdeScreen(previous, "test");
-			client.setScreen(screen);
-			screen.openMinecraftUiEditorForTesting();
-			CompletableFuture.delayedExecutor(900, TimeUnit.MILLISECONDS).execute(() -> client.execute(() -> {
-				if (client.screen == screen) client.setScreen(previous);
-				McLuaIdeMod.LOGGER.info("MC Lua IDE visual UI editor smoke test passed");
-			}));
 		});
 	}
 

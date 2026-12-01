@@ -19,10 +19,6 @@ final class ImGuiIdeFonts {
     private static final String RESOURCE_DIRECTORY = "/assets/mc_lua_ide/fonts/";
     private static final String CJK_FONT = "NotoSansCJKsc-Regular.otf";
     private static final String SYMBOL_FONT = "NotoSansSymbols2-Regular.ttf";
-    private static final String[] MONO_FONTS = {
-            "C:/Windows/Fonts/consola.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-            "/System/Library/Fonts/Menlo.ttc"
-    };
     private static final String[] SYMBOL_FONTS = {
             "C:/Windows/Fonts/seguisym.ttf", "C:/Windows/Fonts/malgun.ttf", "C:/Windows/Fonts/segoeui.ttf",
             "C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -46,18 +42,14 @@ final class ImGuiIdeFonts {
             ImFontAtlas atlas = io.getFonts();
             ImFont uiFont = addBundled(atlas, cjk, CJK_FONT, false, TEXT_RANGES);
             io.setFontDefault(uiFont);
-            mergeFallbacks(atlas, null, symbols);
-
-            ImFont editor = addMonospace(atlas);
-            mergeFallbacks(atlas, cjk, symbols);
-            return editor;
+            mergeSymbols(atlas, symbols);
+            return uiFont;
         } catch (IOException error) {
             throw new FontUnavailable("Could not load the bundled IDE fonts", error);
         }
     }
 
-    private static void mergeFallbacks(ImFontAtlas atlas, TemporaryFont cjk, TemporaryFont symbols) {
-        if (cjk != null) addBundled(atlas, cjk, CJK_FONT, true, TEXT_RANGES);
+    private static void mergeSymbols(ImFontAtlas atlas, TemporaryFont symbols) {
         addBundled(atlas, symbols, SYMBOL_FONT, true, SYMBOL_RANGES);
         var config = new ImFontConfig();
         try {
@@ -82,22 +74,6 @@ final class ImGuiIdeFonts {
             ImFont font = atlas.addFontFromFileTTF(source.path().toString(), SIZE, config, ranges);
             if (!font.isValidPtr()) throw new FontUnavailable("Could not load " + name, null);
             return font;
-        } finally {
-            config.destroy();
-        }
-    }
-
-    private static ImFont addMonospace(ImFontAtlas atlas) {
-        for (String path : MONO_FONTS) {
-            if (Files.isRegularFile(Path.of(path))) {
-                ImFont font = atlas.addFontFromFileTTF(path, SIZE);
-                if (font.isValidPtr()) return font;
-            }
-        }
-        var config = new ImFontConfig();
-        try {
-            config.setSizePixels(SIZE);
-            return atlas.addFontDefault(config);
         } finally {
             config.destroy();
         }

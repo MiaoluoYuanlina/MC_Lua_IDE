@@ -25,6 +25,7 @@ loom {
 		runs.client {
 			runDir(project.hasProperty("imGuiAxiomJar") ? "build/imgui-axiom-probe" : "build/imgui-probe")
 			vmArg("-Dmc_lua_ide.imGuiProbe=true")
+			if (project.hasProperty("workspaceProbe")) vmArg("-Dmc_lua_ide.workspaceProbe=true")
 		}
 	}
 	if (project.hasProperty("gameControlProbe")) {
@@ -33,12 +34,6 @@ loom {
 				vmArg("-Dmc_lua_ide.gameControlProbe=true")
 			}
 		}
-		if (project.hasProperty("variableCopyProbe")) {
-		runs.client {
-			runDir("build/variable-copy-probe")
-			vmArg("-Dmc_lua_ide.variableCopyProbe=true")
-		}
-	}
 	if (project.hasProperty("hudLayoutProbe")) {
 		runs.client {
 			runDir("build/hud-layout-probe")
@@ -64,36 +59,6 @@ loom {
 			vmArg("-Dmc_lua_ide.runtimeWarningsProbe=true")
 		}
 	}
-	if (project.hasProperty("colorPickerProbe")) {
-		runs.client {
-			runDir("build/color-picker-probe")
-			vmArg("-Dmc_lua_ide.colorPickerProbe=true")
-		}
-	}
-	if (project.hasProperty("windowShortcutsProbe")) {
-		runs.client {
-			runDir("build/window-shortcuts-probe")
-			vmArg("-Dmc_lua_ide.windowShortcutsProbe=true")
-		}
-	}
-	if (project.hasProperty("fileRecoveryProbe")) {
-		runs.client {
-			runDir("build/recovery-probe")
-			vmArg("-Dmc_lua_ide.fileRecoveryProbe=true")
-		}
-	}
-	if (project.hasProperty("gitProbe")) {
-		runs.client {
-			runDir("build/git-probe")
-			vmArg("-Dmc_lua_ide.gitProbe=true")
-		}
-	}
-	if (project.hasProperty("toolsProbe")) {
-		runs.client {
-			runDir("build/tools-probe")
-			vmArg("-Dmc_lua_ide.toolsProbe=true")
-		}
-	}
 	if (project.hasProperty("sleepProbe")) {
 		runs.client {
 			runDir("build/sleep-probe")
@@ -112,18 +77,6 @@ loom {
 			vmArg("-Dmc_lua_ide.entitySpawnProbe=true")
 		}
 	}
-	if (project.hasProperty("editorContextProbe")) {
-		runs.client {
-			runDir("build/editor-context-probe")
-			vmArg("-Dmc_lua_ide.editorContextProbe=true")
-		}
-	}
-	if (project.hasProperty("textJsonProbe")) {
-		runs.client {
-			runDir("build/text-json-probe")
-			vmArg("-Dmc_lua_ide.textJsonProbe=true")
-		}
-	}
 	if (project.hasProperty("insertSoundProbe")) {
 		runs.client {
 			runDir("build/insert-sound-probe")
@@ -135,18 +88,6 @@ loom {
 			runDir(project.hasProperty("blockBreakAxiomJar") ? "build/axiom-block-break-probe" : "build/block-break-probe")
 			vmArg("-Dmc_lua_ide.blockBreakProbe=true")
 			if (project.hasProperty("axiomFixedProbe")) vmArg("-Dmc_lua_ide.axiomFixedProbe=true")
-		}
-	}
-	if (project.hasProperty("mcpProbe")) {
-		runs.client {
-			runDir("build/mcp-probe")
-			vmArg("-Dmc_lua_ide.mcpProbe=true")
-		}
-	}
-	if (project.hasProperty("aiProbe")) {
-		runs.client {
-			runDir("build/ai-probe")
-			vmArg("-Dmc_lua_ide.aiProbe=true")
 		}
 	}
 	// Opt-in isolated sound-device/mixin regression check; never opens an existing save.
@@ -168,24 +109,6 @@ loom {
 			vmArg("-Dmc_lua_ide.packCatalogProbe=${file('src/test/resources/resourcepacks/silence.ogg').absolutePath}")
 		}
 	}
-	if (project.hasProperty("argumentCompletionProbe")) {
-		runs.client {
-			runDir("build/argument-completion-probe")
-			vmArg("-Dmc_lua_ide.argumentCompletionProbe=true")
-		}
-	}
-	if (project.hasProperty("functionEditorProbe")) {
-		runs.client {
-			runDir("build/function-editor-probe")
-			vmArg("-Dmc_lua_ide.functionEditorProbe=true")
-		}
-	}
-	if (project.hasProperty("breakpointProbe")) {
-		runs.client {
-			runDir("build/breakpoint-probe")
-			vmArg("-Dmc_lua_ide.breakpointProbe=true")
-		}
-	}
 	if (project.hasProperty("debugGamePauseProbe")) {
 		runs.client {
 			runDir("build/debug-game-pause-probe")
@@ -198,34 +121,16 @@ loom {
 			vmArg("-Dmc_lua_ide.directoryInputProbe=true")
 		}
 	}
-	if (project.hasProperty("directoryContextProbe")) {
-		runs.client {
-			runDir("build/directory-context-probe")
-			vmArg("-Dmc_lua_ide.directoryContextProbe=true")
-		}
-	}
 	if (project.hasProperty("scriptCommandProbe")) {
 		runs.client {
 			runDir("build/script-command-probe")
 			vmArg("-Dmc_lua_ide.scriptCommandProbe=true")
 		}
 	}
-	if (project.hasProperty("personalizationProbe")) {
-		runs.client {
-			runDir("build/personalization-probe")
-			vmArg("-Dmc_lua_ide.personalizationProbe=true")
-		}
-	}
 	if (project.hasProperty("largeFileProbe")) {
 		runs.client {
 			runDir("build/large-file-probe")
 			vmArg("-Dmc_lua_ide.largeFileProbe=true")
-		}
-	}
-	if (project.hasProperty("editorInteractionProbe")) {
-		runs.client {
-			runDir("build/editor-interaction-probe")
-			vmArg("-Dmc_lua_ide.editorInteractionProbe=true")
 		}
 	}
 
@@ -395,6 +300,14 @@ tasks.register("collaborationSmoke", JavaExec) {
 	mainClass = "wiki.ica.xiaomiao.mcluaide.server.CollaborationSmoke"
 }
 check.dependsOn collaborationSmoke
+
+tasks.register("collaborationClientSmoke", JavaExec) {
+	dependsOn clientClasses
+	group = "verification"
+	classpath = sourceSets.client.runtimeClasspath
+	mainClass = "wiki.ica.xiaomiao.mcluaide.client.CollaborationClientSmoke"
+}
+check.dependsOn collaborationClientSmoke
 tasks.register("protocolStabilitySmoke", JavaExec) {
 	dependsOn testClasses
 	group = "verification"
@@ -609,15 +522,6 @@ tasks.register("argumentCompletionSmoke", JavaExec) {
 }
 check.dependsOn argumentCompletionSmoke
 
-tasks.register("editorContextMenuSmoke", JavaExec) {
-	dependsOn clientClasses
-	group = "verification"
-	description = "Checks editor right-click menu screen bounds, action hit boxes and disabled/keyboard behavior."
-	classpath = sourceSets.client.runtimeClasspath
-	mainClass = "wiki.ica.xiaomiao.mcluaide.client.LuaEditorContextMenuSmoke"
-}
-check.dependsOn editorContextMenuSmoke
-
 tasks.register("textJsonSmoke", JavaExec) {
 	dependsOn clientClasses
 	group = "verification"
@@ -786,15 +690,6 @@ tasks.register("selectionOccurrencesSmoke", JavaExec) {
 	mainClass = "wiki.ica.xiaomiao.mcluaide.client.LuaSelectionOccurrencesSmoke"
 }
 check.dependsOn selectionOccurrencesSmoke
-
-tasks.register("dockTabOrderSmoke", JavaExec) {
-	dependsOn clientClasses
-	group = "verification"
-	description = "Checks docked tool tab reordering and layout persistence."
-	classpath = sourceSets.client.runtimeClasspath
-	mainClass = "wiki.ica.xiaomiao.mcluaide.client.DockTabOrderSmoke"
-}
-check.dependsOn dockTabOrderSmoke
 
 tasks.register("directoryPathInputSmoke", JavaExec) {
 	dependsOn clientClasses

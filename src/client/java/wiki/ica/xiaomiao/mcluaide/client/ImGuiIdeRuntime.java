@@ -23,7 +23,6 @@ public final class ImGuiIdeRuntime {
     private static ImGuiImplGl3 renderer;
     private static imgui.ImFont editorFont;
     private static boolean failed;
-    private static boolean fontFallback;
     private static boolean fontsVerified;
     private static final Queue<Runnable> afterFrame = new ArrayDeque<>();
     private ImGuiIdeRuntime() { }
@@ -125,7 +124,6 @@ public final class ImGuiIdeRuntime {
     static float easeOut(float t) { float u = 1 - Math.clamp(t, 0f, 1f); return 1 - u * u * u; }
 
     static boolean available() { return !failed; }
-    static boolean fontFallback() { return fontFallback; }
     static void defer(Runnable action) { afterFrame.add(action); }
 
     private static void initialize() {
@@ -185,7 +183,6 @@ public final class ImGuiIdeRuntime {
             if (Boolean.getBoolean("mc_lua_ide.imGuiProbe") || Boolean.getBoolean("mc_lua_ide.gameControlProbe")) ImGuiIdeProbe.screenshot(client);
         } catch (LinkageError | RuntimeException error) {
             failed = true;
-            fontFallback |= error instanceof ImGuiIdeFonts.FontUnavailable;
             McLuaIdeMod.LOGGER.error("Native UI failed; preserving drafts", error);
             afterFrame.clear();
             defer(() -> screen.rendererFailed(error));

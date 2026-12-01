@@ -27,6 +27,19 @@ public final class LuaFileRecoverySmoke {
 			require(recovered.entry().document().equals(doc), "Cursor/path/scroll lost");
 			require(new LuaFileRecovery(new LuaIdeSession(root, "world:other:player:admin")).entries().isEmpty(), "World leaked");
 			require(new LuaFileRecovery(new LuaIdeSession(root, "world:测试:player:other")).entries().isEmpty(), "Player leaked");
+			var legacySession = new LuaIdeSession(root, "world:old-editor:player:admin");
+			var legacyStore = new LuaFileRecovery(legacySession);
+			String legacyId = UUID.randomUUID().toString();
+			legacyStore.save(draft(legacyId, doc, "classic draft", ""));
+			var allDrafts = reopened.includePreviousSession(legacyStore);
+			require(allDrafts.entries().size() == 2, "Previous editor drafts missing");
+			require(allDrafts.read(legacyId).join().source().equals("classic draft"), "Previous editor draft could not be read");
+			allDrafts.save(draft(legacyId, doc, "restored edit", ""));
+			require(allDrafts.read(legacyId).join().source().equals("restored edit"), "Restored draft could not be updated");
+			allDrafts.discard(legacyId);
+			allDrafts.flush().join();
+			require(new LuaFileRecovery(legacySession).entries().isEmpty() && allDrafts.entries().size() == 1,
+					"Resolved previous draft remained after cleanup");
 			String second = UUID.randomUUID().toString();
 			store.save(draft(second, doc, "new version", "baseline")); store.flush().join();
 			require(new LuaFileRecovery(session).entries().size() == 2, "Ignored previous draft overwritten by new edit");

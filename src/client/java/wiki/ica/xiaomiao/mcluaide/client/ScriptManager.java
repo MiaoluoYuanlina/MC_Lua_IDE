@@ -78,6 +78,18 @@ public final class ScriptManager {
 				context.client().execute(() -> receive(payload)));
 		ClientPlayNetworking.registerGlobalReceiver(LuaProtocol.CatalogChanged.TYPE, (payload, context) ->
 				context.client().execute(ScriptManager::invalidateAllRegistryCatalogs));
+		ClientPlayNetworking.registerGlobalReceiver(wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.State.TYPE, (payload, context) -> {
+			var connection = context.client().getConnection();
+			context.client().execute(() -> {
+				if (connection != null && context.client().getConnection() == connection) CollaborationClient.state(payload.enabled());
+			});
+		});
+		ClientPlayNetworking.registerGlobalReceiver(wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.Change.TYPE, (payload, context) -> {
+			var connection = context.client().getConnection();
+			context.client().execute(() -> {
+				if (connection != null && context.client().getConnection() == connection) CollaborationClient.receive(payload);
+			});
+		});
 		ClientPlayNetworking.registerGlobalReceiver(wiki.ica.xiaomiao.mcluaide.network.LuaMcpFileChanged.TYPE, (payload, context) -> {
 			var connection = context.client().getConnection();
 			context.client().execute(() -> {
@@ -117,6 +129,28 @@ public final class ScriptManager {
 		} catch (IllegalArgumentException | IllegalStateException ignored) {
 			return false;
 		}
+	}
+
+	static CompletableFuture<LuaProtocol.Response> collaborationConfig(boolean enabled) {
+		return request(LuaProtocol.Action.COLLAB_CONFIG, "", Boolean.toString(enabled));
+	}
+
+	static CompletableFuture<Void> collaborationSave(wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.Kind kind,
+			String path, String base, String source) {
+		var save = new wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.Save(kind,
+				wiki.ica.xiaomiao.mcluaide.network.LuaTextChanges.hash(base), source);
+		return request(LuaProtocol.Action.COLLAB_SAVE, path, save.encode()).thenApply(ignored -> null);
+	}
+
+	static CompletableFuture<String> collaborationResource(String path) {
+		return request(LuaProtocol.Action.COLLAB_READ_RESOURCE, path, "")
+				.thenApply(response -> response.data().isEmpty() ? null : response.data().substring(1));
+	}
+
+	static CompletableFuture<List<ScriptEntry>> collaborationResources() {
+		return request(LuaProtocol.Action.COLLAB_LIST_RESOURCES, "", "").thenApply(response ->
+				response.data().lines().filter(line -> line.length() > 2)
+						.map(line -> new ScriptEntry(line.substring(2), line.startsWith("D:"))).toList());
 	}
 
 	public static CompletableFuture<Void> checkAccess() {
@@ -764,8 +798,8 @@ public final class ScriptManager {
 			return future;
 		}
 		boolean fileTransfer = action == LuaProtocol.Action.FILE_TRANSFER
-				|| LuaProtocol.requestTextLimit(action.id()) == LuaProtocol.MAX_SCRIPT_CHARS
-				|| LuaProtocol.responseTextLimit(action.id()) == LuaProtocol.MAX_SCRIPT_CHARS;
+				|| LuaProtocol.requestTextLimit(action.id()) >= LuaProtocol.MAX_SCRIPT_CHARS
+				|| LuaProtocol.responseTextLimit(action.id()) >= LuaProtocol.MAX_SCRIPT_CHARS;
 		boolean packWork = action == LuaProtocol.Action.RELOAD_DATAPACKS || action == LuaProtocol.Action.FINISH_SERVER_PACK_UPLOAD
 				|| action == LuaProtocol.Action.SET_SERVER_PACK;
 		boolean gitWork = switch (action) {
@@ -809,6 +843,7 @@ public final class ScriptManager {
 
 	private static void disconnect(String reason) {
 		LuaMcpFileSync.disconnected();
+		CollaborationClient.disconnected();
 		LuaClientMcpService.disconnected();
 		LuaDebugHud.disconnected();
 		LuaBreakpointClient.disconnected();

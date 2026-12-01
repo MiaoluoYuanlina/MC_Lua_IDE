@@ -2,6 +2,8 @@ package wiki.ica.xiaomiao.mcluaide.server;
 
 import com.google.gson.JsonParser;
 import wiki.ica.xiaomiao.mcluaide.network.LuaBreakpoints;
+import wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration;
+import wiki.ica.xiaomiao.mcluaide.network.LuaTextChanges;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,8 +16,24 @@ public final class CollaborationSmoke {
 	private static int checks;
 
 	public static void main(String[] args) throws Exception {
-		audit(); presence(); checkedSaves(); snapshots();
+		audit(); presence(); checkedSaves(); liveSaves(); snapshots();
 		System.out.println("Collaboration smoke passed: " + checks + " checks; audit log, presence, conflict-checked saves and workspace snapshots");
+	}
+
+	private static void liveSaves() {
+		String base = LuaTextChanges.hash("");
+		var edit = new LuaCollaboration.Save(LuaCollaboration.Kind.LUA, base, "中文\nreturn true\n");
+		require(LuaCollaboration.Save.decode(edit.encode()).equals(edit), "live save retains exact UTF-8 source");
+		var empty = new LuaCollaboration.Save(LuaCollaboration.Kind.DATAPACK, base, "");
+		require(LuaCollaboration.Save.decode(empty.encode()).equals(empty), "live save can remove all text");
+		LuaCollaborationService.checkBase("", base);
+		LuaCollaborationService.checkBase(null, base);
+		try {
+			LuaCollaborationService.checkBase("different", base);
+			throw new AssertionError("stale live save was accepted");
+		} catch (IllegalStateException conflict) {
+			require(conflict.getMessage().startsWith(LuaEditPresence.CONFLICT), "stale live save reports the editor conflict");
+		}
 	}
 
 	private static void require(boolean condition, String message) { checks++; if (!condition) throw new AssertionError(message); }
@@ -52,6 +70,23 @@ public final class CollaborationSmoke {
 		require(seenByA.isEmpty(), "Bo has nothing open, and Alex never sees himself");
 		LuaEditPresence.disconnected(a);
 		require(JsonParser.parseString(LuaEditPresence.report(b, "Bo", "{}")).getAsJsonObject().getAsJsonArray("others").isEmpty(), "a disconnected player disappears");
+		String base = LuaTextChanges.hash("hello");
+		String live = "{\"live\":true,\"files\":[{\"kind\":\"lua\",\"path\":\"shop/main\",\"dirty\":false}]}";
+		LuaEditPresence.report(a, "Alex", live.replace("\"dirty\":false", "\"dirty\":false,\"cursor\":4,\"base\":\"" + base + "\""),
+				true, ignored -> true);
+		var cursors = JsonParser.parseString(LuaEditPresence.report(b, "Bo", live, true, ignored -> true))
+				.getAsJsonObject().getAsJsonArray("others");
+		require(cursors.size() == 1 && cursors.get(0).getAsJsonObject().get("cursor").getAsInt() == 4
+				&& cursors.get(0).getAsJsonObject().get("base").getAsString().equals(base), "same-file caret and version reach another administrator");
+		require(JsonParser.parseString(LuaEditPresence.report(b, "Bo", live.replace("shop/main", "different"), true, ignored -> true))
+				.getAsJsonObject().getAsJsonArray("others").isEmpty(), "live reports are scoped to open files");
+		require(JsonParser.parseString(LuaEditPresence.report(b, "Bo", live, true, ignored -> false))
+				.getAsJsonObject().getAsJsonArray("others").isEmpty(), "revoked editors are excluded");
+		require(!JsonParser.parseString(LuaEditPresence.report(b, "Bo", live, false, ignored -> true))
+				.getAsJsonObject().getAsJsonArray("others").get(0).getAsJsonObject().has("cursor"),
+				"legacy presence carries no caret position");
+		LuaEditPresence.disconnected(a);
+		LuaEditPresence.disconnected(b);
 	}
 
 	private static void checkedSaves() throws Exception {

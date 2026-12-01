@@ -12,7 +12,7 @@ import org.lwjgl.glfw.GLFW;
 /** Native controls over authorized models/actions; never renders legacy GUI surfaces. */
 final class ImGuiToolWorkspace implements AutoCloseable {
     private final ImGuiIdeScreen owner;
-    final LuaIdeScreen controller;
+    final LuaIdeController controller;
     private final LinkedHashMap<String,Pane> panes=new LinkedHashMap<>();
     private final Properties preferences;
     private final WindowMotion motion=new WindowMotion();
@@ -39,7 +39,7 @@ final class ImGuiToolWorkspace implements AutoCloseable {
     String title(String id){var pane=panes.get(id);return pane==null?id:pane.title;}
     ImGuiToolWorkspace(ImGuiIdeScreen owner,Properties preferences){
         this.owner=owner;this.preferences=preferences;gameView=new GameViewport(owner::enterGameControl,GameControl::active);nativePanels=new NativeIdePanels(owner);
-        var client=Minecraft.getInstance();controller=new LuaIdeScreen(null,"",owner);
+        var client=Minecraft.getInstance();controller=new LuaIdeController(owner);
         controller.init(client.getWindow().getGuiScaledWidth(),client.getWindow().getGuiScaledHeight());
         codeArea=new NativeCodeArea(controller);
         outline=new OutlinePanel(owner);search=new SearchPanel(owner);diff=new DiffPanel(owner);terminal=new TerminalPanel(controller::nativePersonalization);
@@ -94,6 +94,11 @@ final class ImGuiToolWorkspace implements AutoCloseable {
         if(bound!=null)bind(bound);controller.tick();pull();syncOpen();
         for(var tool:controller.nativeTools())panes.computeIfAbsent(tool.id(),id->new Pane(id,tool.title(),false));
     });}
+    void collaborationChanged(ImGuiIdeDocument document) {
+        if (bound != document) return;
+        controller.nativeBind(document);
+        lastSource = document.source;
+    }
     private void syncOpen(){
         var open=Set.copyOf(controller.nativeOpenTools());
         for(var pane:panes.values()){if(pane.id.startsWith("NATIVE_"))continue;boolean showing=open.contains(pane.id);if(showing&&!pane.open.get())focusNext=pane.id;pane.open.set(showing);}
@@ -104,12 +109,62 @@ final class ImGuiToolWorkspace implements AutoCloseable {
     void close(String id){var pane=panes.get(id);if(pane==null)return;if(pane.open.get())pane.closing=true;else if(!id.startsWith("NATIVE_"))controller.nativeCloseTool(id);}
     boolean isOpen(String id){var pane=panes.get(id);return pane!=null&&pane.open.get()&&!pane.closing;}
     void menu(String id){var pane=panes.get(id);if(pane==null)return;if(ImGui.menuItem(pane.title,"",isOpen(id))){if(isOpen(id))close(id);else open(id);}}
-    void allMenus(){for(var pane:panes.values())menu(pane.id);}
-    void beginFrame(){codeArea.beginFrame();if(split!=null)split.beginFrame();activePane="";}
+    enum ViewGroup {
+        FILES("文件与项目", "Files & project"),
+        EDITING("编辑与导航", "Editing & navigation"),
+        DEBUG("运行与调试", "Run & debug"),
+        REFERENCE("文档与参考", "Documentation & reference"),
+        SETTINGS("设置与扩展", "Settings & extensions");
+
+        final String chinese, english;
+
+        ViewGroup(String chinese, String english) {
+            this.chinese = chinese;
+            this.english = english;
+        }
+    }
+
+    static ViewGroup viewGroup(String id) {
+        return switch (id) {
+            case "FILES", "DATAPACK_FILES", "RESOURCE_FILES", "GIT", ServerFileManagerPanel.ID, BackupPanel.ID,
+                    "EXT:" + LuaFileRecoveryWindow.ID, "EXT:" + LuaServerPackWindow.ID -> ViewGroup.FILES;
+            case "INSERT", "NATIVE_OUTLINE", "NATIVE_SEARCH", "NATIVE_DIFF", SplitEditorPane.ID, FileDocumentsPanel.ID,
+                    "RESOURCE_JSON", "RESOURCE_PNG", "DATAPACK_JSON_EDITOR", "COMPONENT_EDITOR", "TEXT_JSON",
+                    "MINECRAFT_UI", "EXT:" + LuaColorWindow.ID -> ViewGroup.EDITING;
+            case "OUTPUT", "VARIABLES", "NATIVE_DEBUG", "NATIVE_GAMEVIEW", TerminalPanel.ID, AuditLogPanel.ID,
+                    "EXT:" + LuaBreakpointWindow.ID -> ViewGroup.DEBUG;
+            case "API_DOCS", "MANUAL", "EXPORT", WelcomePanel.ID, CommandReferencePanel.ID -> ViewGroup.REFERENCE;
+            default -> ViewGroup.SETTINGS;
+        };
+    }
+
+    void viewMenu(ViewGroup group) {
+        for (var pane : panes.values()) if (viewGroup(pane.id) == group) menu(pane.id);
+    }
+
+    void restoreVisibility(Properties windows) {
+        for (var pane : panes.values()) {
+            boolean visible = Boolean.parseBoolean(windows.getProperty("tool." + pane.id, "false"));
+            if (!pane.id.startsWith("NATIVE_")) {
+                if (visible) controller.nativeOpenTool(pane.id);
+                else controller.nativeCloseTool(pane.id);
+            }
+            pane.open.set(visible);
+            pane.closing = false;
+            motion.reset(pane.id);
+        }
+        controller.nativeTakeActivatedTool();
+        focusNext = "";
+    }
+    void beginFrame(){codeArea.beginFrame();fileDocuments.beginFrame();if(split!=null)split.beginFrame();activePane="";}
     private final Map<String,Integer> cascade=new HashMap<>();
     private SplitEditorPane split;
     private WelcomePanel welcome;
     SplitEditorPane probeSplit(){return split;}
+    boolean dismissCollaboration() {
+        return codeArea.dismissCollaboration() || split != null && split.area().dismissCollaboration()
+                || fileDocuments.dismissCollaboration();
+    }
     /** The split view when it is open and focused, so keys and characters go to it instead of the main editor. */
     SplitEditorPane focusedSplit(){return split!=null&&isOpen(SplitEditorPane.ID)&&split.focused()?split:null;}
     private String windowTitle(Pane pane){return pane.title+"###tool_"+pane.id;}
@@ -138,7 +193,8 @@ final class ImGuiToolWorkspace implements AutoCloseable {
             pane.docked=ImGui.isWindowDocked();
             if(visible){if(ImGui.isWindowFocused(ImGuiFocusedFlags.ChildWindows))activePane=pane.id;if(bound!=null)bind(bound);ImGui.pushID(pane.id);if(pane.id.equals("NATIVE_SETTINGS"))nativePanels.settings();else if(pane.id.equals("NATIVE_DEBUG"))nativePanels.debug();else if(pane.id.equals("NATIVE_GAMEVIEW"))gameView.draw();else if(pane.id.equals("NATIVE_OUTLINE"))outline.draw();else if(pane.id.equals("NATIVE_SEARCH"))search.draw();else if(pane.id.equals("NATIVE_DIFF"))diff.draw();else if(pane.id.equals(TerminalPanel.ID))terminal.draw();else if(pane.id.equals(AuditLogPanel.ID))audit.draw();else if(pane.id.equals(WelcomePanel.ID)){if(welcome==null)welcome=new WelcomePanel(owner,preferences);welcome.draw();}else if(pane.id.equals(SplitEditorPane.ID)){if(split==null){split=new SplitEditorPane(owner);split.area().onExtensionCommand(owner::runExtension);}split.draw(owner.openDocuments(),owner.currentDocument());}else if(pane.id.equals(BackupPanel.ID)){if(backups==null)backups=new BackupPanel(owner);backups.draw();}else if(pane.id.equals(CommandReferencePanel.ID)){if(commandReference==null)commandReference=new CommandReferencePanel(owner);commandReference.draw();}
                 else if(pane.id.equals(ServerFileManagerPanel.ID))serverFiles.draw();
-                else if(pane.id.equals(FileDocumentsPanel.ID))fileDocuments.draw();
+                else if(pane.id.equals(FileDocumentsPanel.ID))fileDocuments.draw(controller.nativePersonalization());
+                else if(pane.id.equals("RESOURCE_FILES")){owner.drawSharedResources();controller.nativeDrawToolImGui(pane.id);}
                 else controller.nativeDrawToolImGui(pane.id);
                 // Ctrl+Enter in any insertable window inserts its current content and closes it; a window that validates first closes itself afterwards.
                 if(ImGui.isWindowFocused(ImGuiFocusedFlags.ChildWindows)&&ImGui.getIO().getKeyCtrl()&&(ImGui.isKeyPressed(imgui.flag.ImGuiKey.Enter,false)||ImGui.isKeyPressed(imgui.flag.ImGuiKey.KeypadEnter,false))&&controller.nativeInsertAndClose(pane.id))close(pane.id);
@@ -151,7 +207,11 @@ final class ImGuiToolWorkspace implements AutoCloseable {
         nativePanels.overlay();
         syncOpen();
     }
-    void drawCode(ImGuiIdeDocument document){bind(document);if(document.binary())controller.nativeDrawBinaryImGui();else codeArea.render(document);}
+    void drawCode(ImGuiIdeDocument document) {
+        bind(document);
+        if (document.binary()) controller.nativeDrawBinaryImGui();
+        else codeArea.render(document, owner.collaborationDefaultColor(), controller.nativePersonalization().cursorBlink);
+    }
     // All ordinary input is owned by ImGui, not hidden Minecraft input boxes.
     boolean mouseClicked(MouseButtonEvent event,boolean twice){return false;}
     boolean mouseReleased(MouseButtonEvent event){return false;}
@@ -192,19 +252,24 @@ final class ImGuiToolWorkspace implements AutoCloseable {
         var legacy=legacyWindow();
         if(legacy!=null){if(release)return legacy.keyReleased(event);if(legacy.keyPressed(event))return true;}
         if(release)return false;
+        if (activePane.equals("OUTPUT") && event.key() == GLFW.GLFW_KEY_F && event.modifiers() == GLFW.GLFW_MOD_CONTROL) {
+            controller.focusOutputSearch();
+            return true;
+        }
         if(activePane.equals(ServerFileManagerPanel.ID))return serverFiles.key(event);
         if(activePane.equals(FileDocumentsPanel.ID))return fileDocuments.key(event);
         var splitView=focusedSplit();if(splitView!=null)return splitView.key(event);
         if(nativePanels.key(event))return true;
         boolean contextual=event.hasControlDown()&&event.key()==GLFW.GLFW_KEY_I||event.key()>=GLFW.GLFW_KEY_F1&&event.key()<=GLFW.GLFW_KEY_F12&&(event.modifiers()&7)!=0;
         if(!contextual){boolean handled=codeArea.key(event);pull();syncOpen();return handled;}
-        if(bound!=null)bind(bound);controller.nativePrepare("CODE",900,600,true);controller.keyPressed(event);pull();syncOpen();return true;
+        if(bound!=null)bind(bound);controller.keyPressed(event);pull();syncOpen();return true;
     }
     /** Esc first leaves the HUD layout editor when it is open. */
     void beginLayoutEditing(){nativePanels.beginLayoutEditing();}
     /** Probe helper: whether the layout editor is currently open (the argument only keeps the call explicit). */
     boolean endLayoutEditingProbe(boolean ignored){return nativePanels.layoutEditing();}
     boolean endLayoutEditing(){if(!nativePanels.layoutEditing())return false;nativePanels.endLayoutEditing();return true;}
+    boolean outputInputActive() { return activePane.equals("OUTPUT") && controller.outputInputActive(); }
     boolean escape(){
         if(activePane.isEmpty()||!isOpen(activePane))return false;var pane=panes.get(activePane);
         if(pane!=null&&(!pane.docked||controller.nativeShortcutTool(activePane))){close(activePane);focusCode();return true;}return false;
@@ -223,7 +288,11 @@ final class ImGuiToolWorkspace implements AutoCloseable {
         task.whenComplete((v,e)->Minecraft.getInstance().execute(()->{document.saving=false;if(e==null)document.saved=snapshot;else if(ScriptManager.isConflict(e))owner.saveConflict(document,ScriptManager.conflictText(e));}));return task;
     }
     void forget(ImGuiIdeDocument document,boolean discard){controller.nativeForget(document,discard);document.backend=null;if(bound==document){bound=null;lastSource="";}}
-    void persist(){preferences.setProperty("tool.initialized","true");for(var pane:panes.values())preferences.setProperty("tool."+pane.id,Boolean.toString(pane.open.get()&&!pane.closing));}
+    void captureVisibility(Properties target) {
+        target.setProperty("tool.initialized", "true");
+        for (var pane : panes.values()) target.setProperty("tool." + pane.id, Boolean.toString(isOpen(pane.id)));
+    }
+    void persist(){captureVisibility(preferences);}
     List<String> ids(){return List.copyOf(panes.keySet());}
     int frames(String id){return panes.get(id).frames;}
     void focusCode(){if(bound!=null&&!bound.binary())codeArea.focus();}

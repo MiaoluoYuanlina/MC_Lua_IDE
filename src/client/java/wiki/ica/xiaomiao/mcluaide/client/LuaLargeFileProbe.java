@@ -25,7 +25,7 @@ final class LuaLargeFileProbe {
 	private static int stage, checks, ticks;
 	private static long started;
 	private static CompletableFuture<?> request;
-	private static LuaIdeScreen ide;
+	private static ImGuiIdeScreen ide;
 	private static MultiLineEditBox editor;
 	private static MultilineTextField field;
 	private static LuaLimits originalLimits;
@@ -95,32 +95,32 @@ final class LuaLargeFileProbe {
 				require(LuaResourcePackWorkspace.readText(path).equals(JSON), "Resource JSON over old 1MiB limit");
 				LuaResourcePackWorkspace.saveText(path, JSON.replace("text", "value"));
 				require(LuaResourcePackWorkspace.readText(path).equals(JSON.replace("text", "value")), "Resource JSON save/read");
-				ide = new LuaIdeScreen(null, "large/nested/source"); client.setScreen(ide);
-				set("manualOpen", false); set("manualProgress", 0F);
+				ide = new ImGuiIdeScreen(null, "large/nested/source"); client.setScreen(ide);
 				stage = 9; return;
 			}
 			if (stage == 9) {
-				if (!(boolean) get("sourceLoaded")) return;
+				if (ide.controller() == null || ide.probeCurrent() == null || !ide.probeCurrent().path.equals("large/nested/source")) return;
 				editor = (MultiLineEditBox) get("editor"); field = (MultilineTextField) invoke("textField");
 				require(editor.getValue().equals(SOURCE), "Actual IDE initial load truncated");
 				require(field.getLineCount() >= 50_001, "Display line count");
-				editor.active = true; ide.setFocused(editor); field.setSelecting(false);
+				editor.active = true; editor.setFocused(true); field.setSelecting(false);
 				field.seekCursor(Whence.ABSOLUTE, SOURCE.length());
 				long begin = System.nanoTime();
-				require(ide.charTyped(new CharacterEvent('p')), "Actual character input not handled");
+				ide.controller().nativeCodeCharacter(new CharacterEvent('p'));
 				require(editor.getValue().equals(SOURCE + "p"), "Typing above old character limit lost input");
 				System.out.println("Large file character input ms: " + TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - begin));
 				invoke("undo"); require(editor.getValue().equals(SOURCE), "Large undo loses source");
 				invoke("redo"); require(editor.getValue().equals(SOURCE + "p"), "Large redo loses source");
-				for (int i = 0; i < 15; i++) ide.charTyped(new CharacterEvent('r'));
+				for (int i = 0; i < 15; i++) ide.controller().nativeCodeCharacter(new CharacterEvent('r'));
 				@SuppressWarnings("unchecked") Deque<String> history = (Deque<String>) get("undoHistory");
 				require(history.stream().mapToLong(String::length).sum() <= LuaTextHistory.MAX_CHARS, "Actual IDE history memory unbounded");
 				field.insertText("\nprint(total)\n"); edited = editor.getValue();
 				require(edited.equals(SOURCE + "p" + "r".repeat(15) + "\nprint(total)\n"), "Large multiline paste lost source");
+				ide.probeWorkspace().pull();
 				ide.keyPressed(new KeyEvent(InputConstants.KEY_S, 0, 2)); stage = 10; return;
 			}
 			if (stage == 10) {
-				if (!(String.valueOf(get("status")).startsWith("已保存"))) return;
+				if (ide.probeCurrent().dirty()) return;
 				request = ScriptManager.read("large/nested/source"); stage = 11; return;
 			}
 			if (stage == 11) {
@@ -136,8 +136,7 @@ final class LuaLargeFileProbe {
 		}
 	}
 	private static boolean ready() { if (!request.isDone()) return false; request.join(); return true; }
-	private static Object get(String name) throws Exception { Field value = LuaIdeScreen.class.getDeclaredField(name); value.setAccessible(true); return value.get(ide); }
-	private static void set(String name, Object value) throws Exception { Field field = LuaIdeScreen.class.getDeclaredField(name); field.setAccessible(true); field.set(ide, value); }
-	private static Object invoke(String name) throws Exception { Method method = LuaIdeScreen.class.getDeclaredMethod(name); method.setAccessible(true); return method.invoke(ide); }
+	private static Object get(String name) throws Exception { Field value = LuaIdeController.class.getDeclaredField(name); value.setAccessible(true); return value.get(ide.controller()); }
+	private static Object invoke(String name) throws Exception { Method method = LuaIdeController.class.getDeclaredMethod(name); method.setAccessible(true); return method.invoke(ide.controller()); }
 	private static void require(boolean condition, String message) { if (!condition) throw new AssertionError(message); checks++; }
 }

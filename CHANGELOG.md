@@ -2,6 +2,18 @@
 
 All notable changes to MC Lua IDE are listed here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## [1.0.23] - 2026-12-01
+
+### Added
+
+- Optional server-wide collaborative editing with automatic saves, version-checked synchronization, author highlights and live peer cursors. Click an editor's name to customize their color locally.
+- Grouped the View menu by purpose and added named workspaces for window layouts, visibility and editor tabs.
+- The run log supports live keyword filtering and direct text selection. Press Ctrl+F to search and Ctrl+C to copy the selected text.
+
+### Changed
+
+- The ImGui IDE uses the bundled CJK font for menus and code. The classic editor screen has been removed. Existing UI APIs and extension window content remain supported, and drafts from the classic editor can be recovered in ImGui.
+
 ## [1.0.22] - 2026-11-29
 
 ### Added

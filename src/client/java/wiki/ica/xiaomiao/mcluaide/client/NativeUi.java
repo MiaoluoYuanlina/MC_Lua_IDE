@@ -70,19 +70,39 @@ final class NativeUi {
         if(ImGui.beginPopupContextWindow()){ if(ImGui.menuItem(LuaUiText.text("复制")))copy(value); ImGui.endPopup(); }
         ImGui.endChild();
     }
-    private static final Map<Integer,Integer> logSizes=new HashMap<>();
     /** Wrapped log lines that follow new output: while the view sits at the bottom, new lines scroll into view. */
-    static void log(String id,java.util.List<String> lines,float height) {
-        int key=ImGui.getID(id);
-        ImGui.beginChild(id+"##log",-1,height,true);
-        boolean atBottom=ImGui.getScrollY()>=ImGui.getScrollMaxY()-4;
-        for(String line:lines)ImGui.textWrapped(line);
-        // The view follows the output while it sits at the bottom (the log is capped, so the line count alone can stay constant).
-        int previous=logSizes.getOrDefault(key,-1);
-        logSizes.put(key,lines.size());
-        if(atBottom||previous<0||lines.size()<previous)ImGui.setScrollHereY(1f);
-        if(ImGui.beginPopupContextWindow()){ if(ImGui.menuItem(LuaUiText.text("复制全部")))copy(String.join("\n",lines)); ImGui.endPopup(); }
+    static boolean log(String id, List<String> lines, String query, boolean searchChanged, ImString buffer) {
+        List<String> visible = matchingLogLines(lines, query);
+        String text = String.join("\n", visible);
+        if (!buffer.get().equals(text)) buffer.set(text, true);
+        ImGui.beginChild(id + "##log", -1, 0, true);
+        boolean atBottom = ImGui.getScrollY() >= ImGui.getScrollMaxY() - 4;
+        boolean active = false;
+        if (visible.isEmpty()) {
+            if (!query.isBlank()) ImGui.textDisabled(LuaUiText.text("没有匹配的日志", "No matching log lines"));
+        } else {
+            var style = ImGui.getStyle();
+            float width = Math.max(1, ImGui.getContentRegionAvailX());
+            // The outer window owns scrolling so following new output never clears the text selection.
+            float wrapWidth = Math.max(1, width - style.getScrollbarSize() - 2 * style.getFramePaddingX());
+            float textHeight = ImGui.calcTextSizeY(text, false, wrapWidth);
+            float height = Math.max(ImGui.getContentRegionAvailY(), textHeight + ImGui.getTextLineHeight() + 2 * style.getFramePaddingY());
+            ImGui.inputTextMultiline("##log_text", buffer, width, height, ImGuiInputTextFlags.ReadOnly | ImGuiInputTextFlags.WordWrap);
+            active = ImGui.isItemActive();
+        }
+        if (searchChanged && !query.isBlank()) ImGui.setScrollY(0);
+        else if (atBottom && !active && !visible.isEmpty()) ImGui.setScrollHereY(1f);
+        if (ImGui.beginPopupContextItem("##log_copy_menu")) {
+            if (ImGui.menuItem(LuaUiText.text("复制全部"))) copy(String.join("\n", lines));
+            ImGui.endPopup();
+        }
         ImGui.endChild();
+        return active;
+    }
+    static List<String> matchingLogLines(List<String> lines, String query) {
+        String needle = query.strip().toLowerCase(Locale.ROOT);
+        if (needle.isEmpty()) return lines;
+        return lines.stream().filter(line -> line.toLowerCase(Locale.ROOT).contains(needle)).toList();
     }
     static void code(String id,String source,float height) {
         // Read-only highlighted text drawn run by run with the editor font: the text-editor widget assumed single-width glyphs and garbled Chinese and Japanese.

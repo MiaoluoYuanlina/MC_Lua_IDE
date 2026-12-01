@@ -14,6 +14,7 @@ final class ImGuiIdeDocument {
     long revision;
     boolean saving;
     CompletableFuture<Void> saveTask;
+    CompletableFuture<Void> localCollaborationCopy = CompletableFuture.completedFuture(null);
     TextEditor editor;
     private long undoIndex;
     private boolean replaceEditor;
@@ -26,6 +27,9 @@ final class ImGuiIdeDocument {
     long recoveryRevision = -1;
     long mcpRevision;
     String pendingMcp;
+    long collaborationRevision, nextCollaborationSave, collaborationAttempt = -1;
+    CollaborationHighlight collaborationHighlight;
+    wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.Change collaborationConflict;
     int restoreOffset;
     LuaIdeSession.Document restoredMetadata;
     interface Backend {
@@ -38,7 +42,7 @@ final class ImGuiIdeDocument {
     }
     String key() { return kind.name() + ":" + path; }
     String filename() { return path.substring(path.lastIndexOf('/') + 1) + (kind == Kind.LUA ? ".lua" : ""); }
-    boolean dirty() { return !source.equals(saved) || backend != null && backend.dirty(); }
+    boolean dirty() { return !source.equals(saved) || binary() && backend != null && backend.dirty(); }
     boolean binary() { return kind != Kind.LUA && (path.endsWith(".png") || path.endsWith(".ogg") || path.endsWith(".nbt")); }
     boolean lua() { return kind == Kind.LUA; }
     boolean json() { return path.endsWith(".json") || path.endsWith(".mcmeta"); }
@@ -70,6 +74,7 @@ final class ImGuiIdeDocument {
     void update(String next) {
         if (source.equals(next)) return;
         source = next; revision++; analyzeAfter = System.nanoTime() + 300_000_000L;
+        collaborationHighlight = null;
     }
     void external(String next) {
         if (editor != null) {

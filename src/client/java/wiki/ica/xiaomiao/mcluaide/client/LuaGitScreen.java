@@ -62,7 +62,7 @@ final class LuaGitScreen extends Screen {
         }
         imgui.ImGui.endDisabled();NativeUi.status(status);
     }
-	private final LuaIdeScreen previous;
+	private final LuaIdeController previous;
 	private EditBox repository;
 	private EditBox branch;
 	private EditBox message, description;
@@ -112,7 +112,7 @@ final class LuaGitScreen extends Screen {
 	private boolean updating;
 	private String status = "正在读取服务端 Git 设置…";
 
-	LuaGitScreen(LuaIdeScreen previous) {
+	LuaGitScreen(LuaIdeController previous) {
 		super(Component.literal(LuaUiText.text("MC Lua IDE · Git 版本管理")));
 		this.previous = previous;
 	}
@@ -879,7 +879,7 @@ final class LuaGitScreen extends Screen {
 	}
 
 	@Override public void onClose() {
-		if (!embedded) { minecraft.setScreen(previous); return; }
+		if (!embedded) return;
 		if (closing) return;
 		closing = true;
 		int targetX = dockSide == DockSide.LEFT ? -(right - left) - 12

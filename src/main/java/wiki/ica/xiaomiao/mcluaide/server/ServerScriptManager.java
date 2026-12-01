@@ -1023,6 +1023,12 @@ public final class ServerScriptManager {
 		return resolve(file.substring(0, file.length() - 4), true);
 	}
 
+	static String collaborationName(Path path) {
+		if (!path.startsWith(SCRIPT_DIRECTORY) || !path.toString().endsWith(".lua")) return null;
+		String name = SCRIPT_DIRECTORY.relativize(path).toString().replace('\\', '/');
+		return name.substring(0, name.length() - 4);
+	}
+
 	private static void ensureDirectory() throws IOException {
 		Files.createDirectories(SCRIPT_DIRECTORY);
 		if (Files.isSymbolicLink(SCRIPT_DIRECTORY)) throw new IOException("脚本根目录不能是符号链接");

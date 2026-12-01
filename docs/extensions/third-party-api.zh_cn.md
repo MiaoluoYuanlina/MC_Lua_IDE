@@ -447,7 +447,7 @@ Minecraft.getInstance().execute(() -> McLuaIdeWindowApi.open("test_mod:script_to
 | `copyText(text)` | 复制到系统剪贴板 |
 | `close()` | 关闭自己的窗口 |
 
-`Context` 与控件属于当前 IDE 会话，`disposed()` 之后不要再使用。不要依赖 `LuaIdeScreen`、`ImGuiIdeScreen`、`DockSide` 等内部实现类。
+`Context` 与控件属于当前 IDE 会话，`disposed()` 之后不要再使用。请通过公开 API 访问编辑器和窗口。`ImGuiIdeScreen`、`DockSide` 等属于内部实现。
 
 ### 5.5 生命周期回调
 

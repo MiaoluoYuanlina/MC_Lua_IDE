@@ -6,6 +6,7 @@ import imgui.flag.*;
 import imgui.type.*;
 import net.fabricmc.loader.api.FabricLoader;
 import wiki.ica.xiaomiao.mcluaide.McLuaIdeMod;
+import wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration;
 import wiki.ica.xiaomiao.mcluaide.api.client.McLuaIdeEditorApi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -30,18 +31,29 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
     private final LuaIdeSession session;
     private final LuaFileRecovery recovery;
     private final Path layoutFile;
+    private final IdeWorkspaces workspaces;
+    private List<String> workspaceNames;
+    private final ImString workspaceName = new ImString(256);
+    private String workspaceStatus = "";
+    private IdeWorkspaces.Workspace pendingWorkspace;
+    private boolean savingWorkspaceTabs;
+    private int workspaceRevision;
+    private List<String> workspaceTabOrder = List.of();
     private final LinkedHashMap<String, ImGuiIdeDocument> documents = new LinkedHashMap<>();
     private final Map<ImGuiIdeDocument.Kind, List<ScriptManager.ScriptEntry>> trees = new EnumMap<>(ImGuiIdeDocument.Kind.class);
     private final Map<String, ImBoolean> windows = new LinkedHashMap<>();
     private final Properties preferences;
     private ImGuiToolWorkspace tools;
+    private long collaborationResourcesRevision = -1;
+    private long collaborationStateRevision = -1;
+    private List<ScriptManager.ScriptEntry> sharedResources = List.of();
     private boolean suspended;
     private final Map<String, Boolean> pendingTools = new LinkedHashMap<>();
     private final ImInt interfacePercent = new ImInt(100), codePercent = new ImInt(100);
     float uiScale() { return interfacePercent.get() / 100f; }
     boolean layoutLocked() { return lockLayout.get(); }
-    LuaIdeSession nativeSession() { return session; }
-    ImGuiIdeDocument acceptToolDocument(LuaIdeScreen.NativeDocument snapshot) {
+    LuaFileRecovery recoveryStore() { return recovery; }
+    ImGuiIdeDocument acceptToolDocument(LuaIdeController.NativeDocument snapshot) {
         var kind = snapshot.resource() ? ImGuiIdeDocument.Kind.RESOURCEPACK : snapshot.json() ? ImGuiIdeDocument.Kind.DATAPACK : ImGuiIdeDocument.Kind.LUA;
         var doc = documents.computeIfAbsent(kind + ":" + snapshot.name(), ignored -> new ImGuiIdeDocument(kind, snapshot.name(), snapshot.source()));
         doc.update(snapshot.source()); doc.saved = snapshot.saved(); doc.restoreOffset = snapshot.cursor();
@@ -54,7 +66,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         }
     }
     void openServerSettings() { openTool("NATIVE_SETTINGS"); }
-    LuaIdeScreen controller() { return tools == null ? null : tools.controller; }
+    LuaIdeController controller() { return tools == null ? null : tools.controller; }
     @Override public void openTool(String id) { if (tools != null) tools.open(id); else pendingTools.put(id, true); }
     @Override public boolean insertText(String text) { return tools != null && tools.editorContext().insertText(text); }
 
@@ -76,6 +88,9 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         }));
     }
     @Override public CompletableFuture<String> read(ImGuiIdeDocument.Kind kind, String path) {
+        if (kind == ImGuiIdeDocument.Kind.RESOURCEPACK && CollaborationClient.enabled())
+            return ScriptManager.collaborationResource(path).thenCompose(source -> source != null
+                    ? CompletableFuture.completedFuture(source) : local(() -> LuaResourcePackWorkspace.readText(path)));
         return kind == ImGuiIdeDocument.Kind.LUA ? ScriptManager.read(path)
                 : kind == ImGuiIdeDocument.Kind.DATAPACK ? ScriptManager.readDatapackFile(path) : local(() -> LuaResourcePackWorkspace.readText(path));
     }
@@ -228,7 +243,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
     private LuaCursorContext.Parameter insertParameter;
     private int idSelection, idRequest, frameCount;
     private long nextVariables, nextRecovery;
-    private boolean variablePending, initializedUi, disposed, closeRequested, switchClassic, savingClose, resetLayout;
+    private boolean variablePending, initializedUi, disposed, closeRequested, savingClose, resetLayout;
     private boolean idShortcut, completionOpen, completionRequested;
     private List<String> completions = List.of();
     private int completionIndex;
@@ -255,7 +270,10 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
                 : client.getCurrentServer() != null ? "server:" + client.getCurrentServer().ip.toLowerCase(Locale.ROOT) : "local";
         if (client.player != null) scope += ":player:" + client.player.getUUID();
         Path root = FabricLoader.getInstance().getConfigDir().resolve("mc_lua_ide");
-        session = new LuaIdeSession(root, "imgui:" + scope); recovery = LuaFileRecovery.forSession(session);
+        var previousSession = new LuaIdeSession(root, scope);
+        session = new LuaIdeSession(root, "imgui:" + scope);
+        recovery = LuaFileRecovery.forSession(session).includePreviousSession(LuaFileRecovery.forSession(previousSession));
+        workspaces = new IdeWorkspaces(session.file);
         layoutFile = session.file.resolveSibling(session.file.getFileName().toString().replace(".properties", "-imgui.ini"));
         preferences = LuaIdeSession.readProperties(layoutFile.resolveSibling(layoutFile.getFileName() + ".properties"));
         for (String window : List.of("files", "editor", "api", "insert", "logs", "variables", "manual", "settings", "problems", "recovery"))
@@ -269,7 +287,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         try { interfacePercent.set(Math.clamp(Integer.parseInt(preferences.getProperty("scale", "100")), 10, 300)); } catch (NumberFormatException ignored) { }
         var saved = session.load();
         // Import only file metadata on the first launch. Sources always come from the authorized current server.
-        if (saved.documents().isEmpty()) saved = new LuaIdeSession(root, scope).load();
+        if (saved.documents().isEmpty()) saved = previousSession.load();
         restoreActive = saved.active();
         for (var entry : saved.documents()) {
             restoreDocuments.put(entry.key(), entry);
@@ -349,6 +367,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         if (closeRequested) ImGui.openPopup("close_confirmation");
         closeRequested = false;
         closeDialog();
+        workspaceDialogs();
         conflictDialog();
         if (crossFiles != null) crossFiles.draw();
         motion.drawGhosts();
@@ -386,7 +405,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
             if (ImGui.menuItem(tr("保存", "Save"), "Ctrl+S", false, current != null)) save(current);
             if (ImGui.menuItem(tr("全部保存", "Save all"))) saveAll();
             ImGui.separator();
-            if (ImGui.menuItem(tr("关闭", "Close"), "Esc")) requestClose(false, null);
+            if (ImGui.menuItem(tr("关闭", "Close"), "Esc")) requestClose(null);
             ImGui.endMenu();
         }
         if (ImGui.beginMenu(tr("编辑", "Edit"))) {
@@ -415,11 +434,19 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         }
         if (ImGui.beginMenu(tr("UI与窗口", "UI & windows"))) {
             if (ImGui.beginMenu(tr("视图", "View"))) {
-                ImGui.menuItem(tr("代码编辑器", "Code editor"), "", windows.get("editor"));
-                ImGui.menuItem(tr("代码问题", "Problems"), "", windows.get("problems"));
-                tools.allMenus();
+                for (var group : ImGuiToolWorkspace.ViewGroup.values()) {
+                    if (!ImGui.beginMenu(tr(group.chinese, group.english))) continue;
+                    if (group == ImGuiToolWorkspace.ViewGroup.EDITING) {
+                        ImGui.menuItem(tr("代码编辑器", "Code editor"), "", windows.get("editor"));
+                        ImGui.menuItem(tr("代码问题", "Problems"), "", windows.get("problems"));
+                        ImGui.separator();
+                    }
+                    tools.viewMenu(group);
+                    ImGui.endMenu();
+                }
                 ImGui.endMenu();
             }
+            workspaceMenu();
             ImGui.menuItem(tr("固定窗口布局", "Lock layout"), "", lockLayout);
             if (ImGui.menuItem(tr("恢复默认布局", "Reset layout"))) resetLayout = true;
             if (ImGui.menuItem(tr("个性化", "Personalization"))) show("settings");
@@ -518,6 +545,183 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         imgui.internal.ImGui.dockBuilderDockWindow(title("editor"), center.get());
         imgui.internal.ImGui.dockBuilderFinish(dock);
     }
+
+    private void workspaceMenu() {
+        if (!ImGui.beginMenu(tr("工作区", "Workspaces"))) return;
+        if (workspaceNames == null) refreshWorkspaceNames();
+        if (ImGui.menuItem(tr("保存当前工作区…", "Save current workspace…"))) {
+            workspaceName.set("");
+            workspaceStatus = "";
+            pendingDialog = saveWorkspaceTitle();
+        }
+        if (ImGui.beginMenu(tr("恢复工作区", "Restore workspace"), workspaceNames != null && !workspaceNames.isEmpty())) {
+            for (int index = 0; index < workspaceNames.size(); index++) {
+                String name = workspaceNames.get(index);
+                ImGui.pushID(index);
+                if (ImGui.menuItem(name.replace("#", "#\u200b"))) {
+                    workspaceStatus = "";
+                    try {
+                        var workspace = loadWorkspace(name);
+                        if (unsavedOutside(workspace).isEmpty()) queueWorkspaceRestore(workspace);
+                        else {
+                            pendingWorkspace = workspace;
+                            pendingDialog = restoreWorkspaceTitle();
+                        }
+                    } catch (Exception error) { workspaceStatus = ScriptManager.message(error); }
+                }
+                ImGui.popID();
+            }
+            ImGui.endMenu();
+        }
+        if (!workspaceStatus.isBlank()) ImGui.textUnformatted(workspaceStatus);
+        ImGui.endMenu();
+    }
+
+    private static String saveWorkspaceTitle() { return tr("保存当前工作区", "Save current workspace") + "###save_workspace"; }
+    private static String restoreWorkspaceTitle() { return tr("恢复工作区", "Restore workspace") + "###restore_workspace"; }
+
+    private void refreshWorkspaceNames() {
+        try { workspaceNames = workspaces.names(); }
+        catch (Exception error) {
+            workspaceNames = List.of();
+            workspaceStatus = ScriptManager.message(error);
+        }
+    }
+
+    private void workspaceDialogs() {
+        if (modal(saveWorkspaceTitle())) {
+            ImGui.inputText(tr("名称", "Name"), workspaceName);
+            String name = workspaceName.get().strip();
+            boolean exists = workspaces.exists(name);
+            ImGui.beginDisabled(!IdeWorkspaces.validName(name));
+            if (ImGui.button(exists ? tr("覆盖保存", "Overwrite workspace") : tr("保存", "Save"))) {
+                try {
+                    saveWorkspace(name);
+                    refreshWorkspaceNames();
+                    ImGui.closeCurrentPopup();
+                } catch (Exception error) { workspaceStatus = ScriptManager.message(error); }
+            }
+            ImGui.endDisabled();
+            ImGui.sameLine();
+            if (ImGui.button(tr("取消", "Cancel"))) ImGui.closeCurrentPopup();
+            if (!workspaceStatus.isBlank()) ImGui.textWrapped(workspaceStatus);
+            endModal();
+        }
+        if (modal(restoreWorkspaceTitle())) {
+            if (pendingWorkspace == null) ImGui.closeCurrentPopup();
+            else {
+                ImGui.textWrapped(tr("恢复此工作区会关闭一些有未保存改动的标签。", "Restoring this workspace will close tabs with unsaved edits."));
+                ImGui.beginDisabled(savingWorkspaceTabs);
+                if (ImGui.button(tr("保存并恢复", "Save and restore"))) {
+                    var workspace = pendingWorkspace;
+                    savingWorkspaceTabs = true;
+                    CompletableFuture.allOf(unsavedOutside(workspace).stream().map(this::save).toArray(CompletableFuture[]::new))
+                            .whenComplete((ignored, error) -> Minecraft.getInstance().execute(() -> {
+                                savingWorkspaceTabs = false;
+                                if (!validConnection()) return;
+                                if (error != null) workspaceStatus = ScriptManager.message(error);
+                                else if (!unsavedOutside(workspace).isEmpty())
+                                    workspaceStatus = tr("保存期间仍有新改动，请再次保存。", "More edits were made during the save. Save again to continue.");
+                                else {
+                                    pendingWorkspace = null;
+                                    queueWorkspaceRestore(workspace);
+                                }
+                            }));
+                }
+                ImGui.sameLine();
+                if (ImGui.button(tr("取消", "Cancel"))) {
+                    pendingWorkspace = null;
+                    ImGui.closeCurrentPopup();
+                }
+                ImGui.endDisabled();
+                if (!workspaceStatus.isBlank()) ImGui.textWrapped(workspaceStatus);
+            }
+            endModal();
+        }
+    }
+
+    void saveWorkspace(String name) throws java.io.IOException {
+        var visibility = new Properties();
+        windows.forEach((key, value) -> visibility.setProperty(key, Boolean.toString(value.get())));
+        visibility.setProperty("locked", Boolean.toString(lockLayout.get()));
+        tools.captureVisibility(visibility);
+        workspaces.save(new IdeWorkspaces.Workspace(name, ImGui.saveIniSettingsToMemory(), visibility, tabState()));
+    }
+
+    IdeWorkspaces.Workspace loadWorkspace(String name) throws java.io.IOException { return workspaces.load(name); }
+
+    private List<ImGuiIdeDocument> unsavedOutside(IdeWorkspaces.Workspace workspace) {
+        var savedTabs = workspace.tabs().documents().stream().map(LuaIdeSession.Document::key).collect(java.util.stream.Collectors.toSet());
+        return documents.values().stream().filter(doc -> !savedTabs.contains(metadataKey(doc))).filter(doc -> {
+            doc.capture();
+            return doc.dirty() || doc.saving;
+        }).toList();
+    }
+
+    void queueWorkspaceRestore(IdeWorkspaces.Workspace workspace) {
+        ImGuiIdeRuntime.defer(() -> {
+            if (!validConnection()) return;
+            if (unsavedOutside(workspace).isEmpty()) ImGuiIdeRuntime.inContext(() -> restoreWorkspace(workspace));
+            else {
+                pendingWorkspace = workspace;
+                pendingDialog = restoreWorkspaceTitle();
+            }
+        });
+    }
+
+    void restoreWorkspace(IdeWorkspaces.Workspace workspace) {
+        workspaceRevision++;
+        completionOpen = false;
+        jumpKey = "";
+        restoreDocuments.clear();
+        restoreActive = workspace.tabs().active();
+        workspaceTabOrder = workspace.tabs().documents().stream().map(LuaIdeSession.Document::key).toList();
+        Set<String> desired = Set.copyOf(workspaceTabOrder);
+        for (var doc : List.copyOf(documents.values())) {
+            if (!desired.contains(metadataKey(doc))) removeDocument(doc);
+        }
+        current = selectTab = null;
+        for (var entry : workspace.tabs().documents()) {
+            var kind = entry.resource() ? ImGuiIdeDocument.Kind.RESOURCEPACK
+                    : entry.json() ? ImGuiIdeDocument.Kind.DATAPACK : ImGuiIdeDocument.Kind.LUA;
+            var doc = documents.get(kind.name() + ":" + entry.name());
+            if (doc == null) {
+                restoreDocuments.put(entry.key(), entry);
+                open(kind, entry.name(), false);
+            } else {
+                if (!doc.dirty() && !doc.saving) {
+                    tools.forget(doc, false);
+                    restoreTabMetadata(doc, entry);
+                }
+                if (current == null || entry.key().equals(restoreActive)) current = selectTab = doc;
+            }
+        }
+        orderWorkspaceTabs();
+        windows.forEach((key, value) -> {
+            value.set(Boolean.parseBoolean(workspace.windows().getProperty(key, "false")));
+            motion.reset(key);
+        });
+        lockLayout.set(Boolean.parseBoolean(workspace.windows().getProperty("locked", "false")));
+        focusNext = "";
+        resetLayout = false;
+        docked.clear();
+        tools.restoreVisibility(workspace.windows());
+        ImGui.loadIniSettingsFromMemory(workspace.layout());
+    }
+
+    private void orderWorkspaceTabs() {
+        if (workspaceTabOrder.isEmpty()) return;
+        var ordered = new LinkedHashMap<String, ImGuiIdeDocument>();
+        var byMetadata = new HashMap<String, ImGuiIdeDocument>();
+        for (var doc : documents.values()) byMetadata.put(metadataKey(doc), doc);
+        for (String key : workspaceTabOrder) {
+            var doc = byMetadata.get(key);
+            if (doc != null) ordered.put(doc.key(), doc);
+        }
+        documents.forEach(ordered::putIfAbsent);
+        documents.clear();
+        documents.putAll(ordered);
+    }
     private boolean begin(String id) {
         ImGui.setNextWindowSizeConstraints(130, 90, Float.MAX_VALUE, Float.MAX_VALUE);
         if (focusNext.equals(id)) { ImGui.setNextWindowFocus(); focusNext = ""; }
@@ -539,6 +743,18 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         receive(ScriptManager.listDatapackTree(), entries -> trees.put(ImGuiIdeDocument.Kind.DATAPACK, entries));
         receive(local(() -> LuaResourcePackWorkspace.list().stream().map(e -> new ScriptManager.ScriptEntry(e.path(), e.directory())).toList()),
                 entries -> trees.put(ImGuiIdeDocument.Kind.RESOURCEPACK, entries));
+        collaborationResourcesRevision = -1;
+    }
+
+    void drawSharedResources() {
+        if (sharedResources.isEmpty() || !CollaborationClient.enabled()) return;
+        if (ImGui.collapsingHeader(tr("共享资源包文本", "Shared resource pack text"))) {
+            ImGui.beginChild("shared_resource_files", 0, Math.min(150, 25f * sharedResources.size()), true);
+            for (var entry : sharedResources)
+                if (!entry.directory() && ImGui.selectable(entry.path()))
+                    open(ImGuiIdeDocument.Kind.RESOURCEPACK, entry.path(), true);
+            ImGui.endChild();
+        }
     }
     private void treeChildren(ImGuiIdeDocument.Kind kind, String parent, List<ScriptManager.ScriptEntry> entries) {
         String filter = fileFilter.get().toLowerCase(Locale.ROOT);
@@ -576,23 +792,38 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         String key = kind.name() + ":" + path;
         if (documents.containsKey(key)) { if (select) { current = documents.get(key); selectTab = current; show("editor"); } return; }
         if (documents.size() >= LuaIdeSession.MAX_DOCUMENTS) { notice = tr("打开文件过多，请先关闭部分文件", "Too many files open; close a tab first"); return; }
+        int requestedWorkspace = workspaceRevision;
+        long requestedAt = CollaborationClient.revision();
         boolean binary = kind != ImGuiIdeDocument.Kind.LUA && (path.endsWith(".png") || path.endsWith(".ogg") || path.endsWith(".nbt"));
-        var future = binary ? CompletableFuture.completedFuture("") : kind == ImGuiIdeDocument.Kind.LUA ? ScriptManager.read(path)
-                : kind == ImGuiIdeDocument.Kind.DATAPACK ? ScriptManager.readDatapackFile(path) : local(() -> LuaResourcePackWorkspace.readText(path));
+        var future = binary ? CompletableFuture.completedFuture("") : read(kind, path);
         receive(future, source -> {
+            if (requestedWorkspace != workspaceRevision) return;
             if (documents.size() >= LuaIdeSession.MAX_DOCUMENTS && !documents.containsKey(key)) return;
-            var doc = documents.computeIfAbsent(key, ignored -> new ImGuiIdeDocument(kind, path, source));
+            var doc = documents.computeIfAbsent(key, ignored -> {
+                var opened = new ImGuiIdeDocument(kind, path, source);
+                var update = CollaborationClient.latest(CollaborationClient.kind(kind), path);
+                if (update != null && update.revision() <= requestedAt) {
+                    opened.collaborationRevision = update.revision();
+                }
+                return opened;
+            });
             String metadataKey = metadataKey(doc);
             var restored = restoreDocuments.remove(metadataKey);
-            if (restored != null) {
-                doc.restoredMetadata = restored; doc.restoreOffset = restored.cursor();
-                int offset = Math.clamp(restored.cursor(), 0, source.length()); int lineStart = offset == 0 ? 0 : source.lastIndexOf('\n', offset - 1) + 1;
-                doc.restoreLine = (int)source.substring(0, offset).chars().filter(c -> c == '\n').count();
-                doc.restoreColumn = source.codePointCount(lineStart, offset);
-            }
+            if (restored != null) restoreTabMetadata(doc, restored);
+            orderWorkspaceTabs();
             if (select || current == null || metadataKey.equals(restoreActive)) { current = doc; selectTab = doc; if (select) show("editor"); }
         });
     }
+
+    private static void restoreTabMetadata(ImGuiIdeDocument doc, LuaIdeSession.Document saved) {
+        doc.restoredMetadata = saved;
+        int offset = Math.clamp(saved.cursor(), 0, doc.source.length());
+        int lineStart = offset == 0 ? 0 : doc.source.lastIndexOf('\n', offset - 1) + 1;
+        doc.restoreOffset = offset;
+        doc.restoreLine = (int) doc.source.substring(0, offset).chars().filter(c -> c == '\n').count();
+        doc.restoreColumn = doc.source.codePointCount(lineStart, offset);
+    }
+
     private void drawEditor() {
         if (!windows.get("editor").get()) return;
         if (begin("editor")) {
@@ -600,7 +831,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
                 ImGui.spacing(); ImGui.textColored(.35f, .8f, .95f, 1, "MC LUA IDE");
                 ImGui.textWrapped(tr("从左侧目录打开文件，或创建一个脚本。拖动窗口标题可移动、拆分和停靠。", "Open a file in Explorer or create a script. Drag window titles to move, split and dock panels."));
                 if (ImGui.button(tr("新建 Lua 文件", "New Lua file"))) createDialog(ImGuiIdeDocument.Kind.LUA, "file", "");
-            } else if (ImGui.beginTabBar("documents", ImGuiTabBarFlags.Reorderable)) {
+            } else if (ImGui.beginTabBar("documents-" + workspaceRevision, ImGuiTabBarFlags.Reorderable)) {
                 for (var doc : List.copyOf(documents.values())) {
                     var open = new ImBoolean(true);
                     boolean selected = ImGui.beginTabItem(doc.filename() + "###" + doc.key(), open,
@@ -613,7 +844,8 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
                             ImGui.sameLine(); if (ImGui.smallButton(tr("保留本地", "Keep local"))) doc.pendingMcp = null;
                         }
                         ImGui.textDisabled(doc.path + (doc.saving ? " · " + tr("保存中…", "Saving…") : ""));
-                        EditPresenceClient.banner(doc);
+                        EditPresenceClient.banner(doc, collaborationDefaultColor());
+                        collaborationConflict(doc);
                         ImGuiIdeRuntime.pushEditorFont(fontSize[0]*uiScale()*tools.controller.nativePersonalization().fontPercent/100f);
                         // Switching tabs slides the code in from the side the new tab sits on.
                         if (doc != slideDoc) {
@@ -628,7 +860,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
                         if(!doc.binary()&&tools.codeArea.focused())updateCompletions(doc);
                         ImGui.endTabItem();
                     }
-                    if (!open.get()) requestClose(false, doc);
+                    if (!open.get()) requestClose(doc);
                 }
                 ImGui.endTabBar();
             }
@@ -640,6 +872,10 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
     }
     private CompletableFuture<Void> save(ImGuiIdeDocument doc) {
         if (doc == null) return CompletableFuture.completedFuture(null);
+        if (doc.collaborationConflict != null)
+            return CompletableFuture.failedFuture(new IllegalStateException(tr(
+                    "请先处理协作冲突", "Resolve the collaboration conflict before saving")));
+        if (CollaborationClient.enabled() && !doc.binary()) return saveCollaboration(doc, false);
         if (tools != null) return tools.save(doc);
         if (doc.saving) return doc.saveTask.thenCompose(ignored -> doc.dirty() ? save(doc) : CompletableFuture.completedFuture(null));
         doc.capture(); String snapshot = doc.source; doc.saving = true;
@@ -655,6 +891,134 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
                 if (validConnection()) notice = tr("已保存：", "Saved: ") + doc.filename(); applied.complete(null); }
         }));
         return applied;
+    }
+
+    private CompletableFuture<Void> saveCollaboration(ImGuiIdeDocument doc, boolean automatic) {
+        doc.capture();
+        if (doc.saving) return doc.saveTask.thenCompose(ignored ->
+                !automatic && doc.dirty() ? save(doc) : CompletableFuture.completedFuture(null));
+        if (doc.collaborationConflict != null)
+            return CompletableFuture.failedFuture(new IllegalStateException(tr(
+                    "请先处理协作冲突", "Resolve the collaboration conflict before saving")));
+        if (!doc.dirty()) return CompletableFuture.completedFuture(null);
+        String source = doc.source, path = doc.path;
+        var kind = CollaborationClient.kind(doc.kind);
+        doc.saving = true;
+        doc.collaborationAttempt = doc.revision;
+        doc.nextCollaborationSave = System.nanoTime() + CollaborationClient.SAVE_INTERVAL;
+        var result = new CompletableFuture<Void>();
+        doc.saveTask = result;
+        ScriptManager.collaborationSave(kind, path, doc.saved, source).whenComplete((ignored, error) ->
+                Minecraft.getInstance().execute(() -> {
+                    doc.saving = false;
+                    if (error != null) {
+                        if (validConnection() && path.equals(doc.path)) {
+                            notice = ScriptManager.message(error);
+                            if (ScriptManager.isConflict(error)) loadCollaborationConflict(doc, kind, path);
+                        }
+                        result.completeExceptionally(error);
+                        return;
+                    }
+                    if (validConnection() && path.equals(doc.path)) {
+                        doc.saved = source;
+                        var previous = CollaborationClient.latest(kind, path);
+                        if (previous != null) doc.collaborationRevision = previous.revision();
+                        if (doc.lua()) ScriptManager.rememberBase(path, source);
+                        if (tools != null) tools.collaborationChanged(doc);
+                        doc.recoveryRevision = -1;
+                        if (doc.recoveryId != null && !doc.dirty()) recovery.discard(doc.recoveryId);
+                        if (!automatic) notice = tr("已保存：", "Saved: ") + doc.filename();
+                        if (kind == LuaCollaboration.Kind.RESOURCEPACK && CollaborationClient.enabled()) {
+                            if (sharedResources.stream().noneMatch(entry -> entry.path().equals(path)))
+                                collaborationResourcesRevision = -1;
+                            doc.localCollaborationCopy = doc.localCollaborationCopy.thenCompose(prior -> local(() -> {
+                                if (Files.isRegularFile(LuaResourcePackWorkspace.diskPath(path)))
+                                    LuaResourcePackWorkspace.saveText(path, source);
+                                return (Void) null;
+                            })).exceptionally(errorOnDisk -> {
+                                Minecraft.getInstance().execute(() -> {
+                                    if (validConnection()) notice = tr("已保存到服务器，本机资源包保存失败：",
+                                            "Saved to server. Could not update the local resource pack: ") + ScriptManager.message(errorOnDisk);
+                                });
+                                return null;
+                            });
+                        }
+                    }
+                    result.complete(null);
+                }));
+        return result;
+    }
+
+    private void loadCollaborationConflict(ImGuiIdeDocument doc, LuaCollaboration.Kind kind, String path) {
+        long seen = doc.collaborationRevision;
+        var remote = switch (kind) {
+            case LUA -> ScriptManager.peek(path);
+            case DATAPACK -> ScriptManager.readDatapackFile(path);
+            case RESOURCEPACK -> ScriptManager.collaborationResource(path);
+            default -> throw new IllegalArgumentException("Not an IDE workspace file");
+        };
+        receive(remote, text -> {
+            if (text != null && path.equals(doc.path) && seen == doc.collaborationRevision && doc.collaborationConflict == null)
+                applyCollaboration(doc, new LuaCollaboration.Change(kind, path, "", text));
+        });
+    }
+
+    void collaborationConflict(ImGuiIdeDocument doc) {
+        var change = doc.collaborationConflict;
+        if (change == null) return;
+        ImGui.textWrapped(tr("服务器与本地修改重叠，已保留本地草稿。", "Local and server edits overlap. Your draft has been kept."));
+        if (ImGui.smallButton(tr("采用服务器版本", "Use server version"))) finishCollaboration(doc, change, change.source(), doc.saved);
+        ImGui.sameLine();
+        if (ImGui.smallButton(tr("保留我的版本", "Keep my version"))) finishCollaboration(doc, change, doc.source, doc.source);
+    }
+
+    private void applyCollaboration(ImGuiIdeDocument doc, LuaCollaboration.Change change) {
+        String merged = CollaborationClient.merge(doc.saved, doc.source, change.source());
+        if (merged == null) doc.collaborationConflict = change;
+        else finishCollaboration(doc, change, merged, doc.source);
+    }
+
+    private void finishCollaboration(ImGuiIdeDocument doc, LuaCollaboration.Change change, String source, String beforeHighlight) {
+        if (!doc.source.equals(source)) doc.external(source);
+        if (!beforeHighlight.equals(source))
+            doc.collaborationHighlight = CollaborationHighlight.between(change.player(), beforeHighlight, source);
+        doc.saved = change.source();
+        if (doc.lua()) ScriptManager.rememberBase(doc.path, doc.saved);
+        doc.collaborationConflict = null;
+        doc.collaborationAttempt = -1;
+        if (tools != null) tools.collaborationChanged(doc);
+    }
+
+    private void tickCollaboration() {
+        if (collaborationStateRevision != CollaborationClient.stateRevision()) {
+            collaborationStateRevision = CollaborationClient.stateRevision();
+            for (var doc : documents.values()) doc.collaborationAttempt = -1;
+        }
+        long resourceRevision = CollaborationClient.resourceRevision();
+        if (collaborationResourcesRevision != resourceRevision) {
+            collaborationResourcesRevision = resourceRevision;
+            if (!CollaborationClient.enabled()) sharedResources = List.of();
+            else receive(ScriptManager.collaborationResources(), entries -> {
+                if (CollaborationClient.enabled() && collaborationResourcesRevision == resourceRevision) sharedResources = entries;
+            });
+        }
+        if (!CollaborationClient.enabled()) return;
+        long now = System.nanoTime();
+        for (var doc : List.copyOf(documents.values())) {
+            if (doc.binary() || doc.saving) continue;
+            var update = CollaborationClient.latest(CollaborationClient.kind(doc.kind), doc.path);
+            if (update != null && update.revision() > doc.collaborationRevision) {
+                String author = update.authorAfter(doc.collaborationRevision);
+                doc.collaborationRevision = update.revision();
+                doc.capture();
+                var change = update.change();
+                if (!author.equals(change.player()))
+                    change = new LuaCollaboration.Change(change.kind(), change.path(), author, change.source());
+                applyCollaboration(doc, change);
+            }
+            if (doc.collaborationConflict == null && doc.dirty() && now >= doc.nextCollaborationSave
+                    && doc.collaborationAttempt != doc.revision) saveCollaboration(doc, true);
+        }
     }
     private CompletableFuture<Void> saveAll() {
         var scripts = CompletableFuture.allOf(documents.values().stream().filter(d -> d.dirty() || d.saving).map(this::save).toArray(CompletableFuture[]::new));
@@ -711,6 +1075,17 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
             return;
         }
         if (doc == null) return;
+        if (CollaborationClient.enabled() && (doc.lua() || doc.kind == ImGuiIdeDocument.Kind.DATAPACK && doc.path.endsWith(".mcfunction"))) {
+            doc.capture();
+            if (doc.collaborationConflict != null) {
+                notice = tr("请先处理协作冲突", "Resolve the collaboration conflict before running");
+                return;
+            }
+            if (doc.dirty() || doc.saving) {
+                receive(save(doc), ignored -> { if (documents.containsValue(doc)) startRun(doc); });
+                return;
+            }
+        }
         if (tools != null) { tools.bind(doc); tools.controller.nativeRun(debugRun.get()); show("logs"); return; }
         doc.capture(); windows.get("logs").set(true);
         try {
@@ -864,7 +1239,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
             doc.capture();String key=doc.key()+":"+doc.revision+":"+doc.cursorOffset();
             if(!key.equals(completionKey)||completionRequested){boolean explicit=completionRequested;completionRequested=false;completionKey=key;completionIndex=0;completionDetails.clear();extensionCompletions.clear();
                 var choices=tools.controller.nativeCompletions();
-                var merged=new ArrayList<>(choices.stream().map(LuaIdeScreen.NativeCompletion::insertion).toList());
+                var merged=new ArrayList<>(choices.stream().map(LuaIdeController.NativeCompletion::insertion).toList());
                 for(var choice:choices)completionDetails.put(choice.insertion(),new LuaArgumentCompletion.Choice(choice.insertion(),choice.label(),choice.tooltip(),0));
                 addExtensionCompletions(doc,explicit,merged);
                 completions=merged;
@@ -993,13 +1368,13 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         return moduleSources.get(name);
     }
 
-    private void requestClose(boolean classic, ImGuiIdeDocument doc) {
-        closeDocument = doc; switchClassic = classic;
+    private void requestClose(ImGuiIdeDocument doc) {
+        closeDocument = doc;
         if (doc != null) doc.capture(); else documents.values().forEach(ImGuiIdeDocument::capture);
         boolean dirty = doc != null ? doc.dirty() || doc.saving : documents.values().stream().anyMatch(d -> d.dirty() || d.saving);
         if (doc == null && tools != null) dirty |= tools.fileDocuments.hasUnsaved();
         if (dirty) closeRequested = true;
-        else ImGuiIdeRuntime.defer(() -> { if (doc == null) leave(classic); else removeDocument(doc); });
+        else ImGuiIdeRuntime.defer(() -> { if (doc == null) leave(); else removeDocument(doc); });
     }
     private CrossFileActions crossFiles;
     private ImGuiIdeDocument conflictDoc;
@@ -1042,20 +1417,20 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         ImGui.beginDisabled(savingClose);
         if (ImGui.button(tr("保存并继续", "Save and continue"))) {
             savingClose = true;
-            var target = closeDocument; boolean classic = switchClassic;
+            var target = closeDocument;
             (target == null ? saveAll() : save(target)).whenComplete((ignored, error) -> Minecraft.getInstance().execute(() -> {
                 if (!validConnection()) return; savingClose = false;
                 if (error != null) notice = ScriptManager.message(error);
-                else ImGuiIdeRuntime.defer(() -> { if (target == null) leave(classic); else removeDocument(target); });
+                else ImGuiIdeRuntime.defer(() -> { if (target == null) leave(); else removeDocument(target); });
             }));
         }
         ImGui.sameLine(); if (ImGui.button(tr("不保存", "Don't save"))) {
-            var target = closeDocument; boolean classic = switchClassic;
+            var target = closeDocument;
             if (target == null && tools != null) tools.controller.nativeDiscardAll();
             if (target == null && tools != null) tools.fileDocuments.discardAll();
             if (target == null) for (var doc : documents.values()) { if (doc.recoveryId != null) recovery.discard(doc.recoveryId); doc.saved = doc.source; }
             else { if (target.recoveryId != null) recovery.discard(target.recoveryId); target.saved = target.source; }
-            ImGui.closeCurrentPopup(); ImGuiIdeRuntime.defer(() -> { if (target == null) leave(classic); else removeDocument(target); });
+            ImGui.closeCurrentPopup(); ImGuiIdeRuntime.defer(() -> { if (target == null) leave(); else removeDocument(target); });
         }
         ImGui.sameLine(); if (ImGui.button(tr("取消", "Cancel"))) ImGui.closeCurrentPopup();
         ImGui.textWrapped(notice);
@@ -1067,9 +1442,8 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         if (current == doc) current = documents.isEmpty() ? null : documents.values().iterator().next();
         completionOpen = false;
     }
-    private void leave(boolean classic) {
-        if (classic) Minecraft.getInstance().setScreen(new LuaIdeScreen(previous, current != null && current.lua() ? current.path : ""));
-        else Minecraft.getInstance().setScreen(previous);
+    private void leave() {
+        Minecraft.getInstance().setScreen(previous);
     }
     private void snapshot() {
         for (var doc : documents.values()) if (doc.backend == null && !doc.binary() && doc.dirty() && doc.recoveryRevision != doc.revision) {
@@ -1081,8 +1455,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         }
     }
     private void persist() {
-        var metadata = documents.values().stream().map(d -> tools == null ? new LuaIdeSession.Document(d.path, !d.lua(), d.kind == ImGuiIdeDocument.Kind.RESOURCEPACK, d.cursorOffset(), 0) : tools.controller.nativeMetadata(d)).toList();
-        session.save(new LuaIdeSession.State(metadata, current == null ? "" : metadataKey(current)));
+        session.save(tabState());
         windows.forEach((key, value) -> preferences.setProperty(key, Boolean.toString(value.get())));
         preferences.setProperty("font", Float.toString(fontSize[0])); preferences.setProperty("locked", Boolean.toString(lockLayout.get()));
         preferences.setProperty("debug", Boolean.toString(debugRun.get())); preferences.setProperty("layout", "true");
@@ -1095,24 +1468,29 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
             catch (Exception e) { McLuaIdeMod.LOGGER.warn("Could not save ImGui layout", e); }
         });
     }
+
+    private LuaIdeSession.State tabState() {
+        var metadata = documents.values().stream().map(d -> tools == null ? new LuaIdeSession.Document(d.path, !d.lua(), d.kind == ImGuiIdeDocument.Kind.RESOURCEPACK, d.cursorOffset(), 0) : tools.controller.nativeMetadata(d)).toList();
+        return new LuaIdeSession.State(metadata, current == null ? "" : metadataKey(current));
+    }
     @Override public void frameRendered() { frameCount++; }
     @Override public void rendererFailed(Throwable error) {
         snapshot();
-        if (error instanceof ImGuiIdeFonts.FontUnavailable) {
-            if (Minecraft.getInstance().player != null) Minecraft.getInstance().player.sendSystemMessage(Component.literal(
-                    tr("新版 IDE 字体校验失败，已切换到使用 Minecraft 字体的经典界面。",
-                            "The native IDE font check failed. The classic editor will use Minecraft's fonts.")));
-            leave(true);
-            return;
-        }
         if (Minecraft.getInstance().player != null) Minecraft.getInstance().player.sendSystemMessage(Component.literal(
                 tr("新版 UI 初始化失败，已保留恢复草稿：", "New UI failed; recovery drafts preserved: ") + ScriptManager.message(error)));
-        leave(false);
+        leave();
     }
     @Override public void tick() {
         if (!validConnection()) return;
-        EditPresenceClient.tick(documents.values());
-        if (tools != null) { tools.tick(); return; }
+        if (tools != null) {
+            tools.tick();
+            var split = tools.focusedSplit();
+            var active = split == null ? current : split.document();
+            int offset = active == null ? 0 : split == null ? active.cursorOffset() : split.cursorOffset();
+            EditPresenceClient.tick(documents.values(), suspended || !windows.get("editor").get() && split == null ? null : active, offset);
+            tickCollaboration(); tools.fileDocuments.tickCollaboration(); return;
+        }
+        tickCollaboration();
         for (var doc : documents.values()) if (doc.lua()) {
             var update = LuaMcpFileSync.latest(doc.path);
             if (update != null && update.revision() > doc.mcpRevision) {
@@ -1135,7 +1513,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
     @Override public void extractBackground(GuiGraphicsExtractor graphics, int x, int y, float partialTick) { }
     @Override public boolean isPauseScreen() { return false; }
     @Override public boolean shouldCloseOnEsc() { return false; }
-    @Override public void onClose() { ImGuiIdeRuntime.defer(() -> ImGuiIdeRuntime.inContext(() -> requestClose(false, null))); }
+    @Override public void onClose() { ImGuiIdeRuntime.defer(() -> ImGuiIdeRuntime.inContext(() -> requestClose(null))); }
     @Override public boolean charTyped(CharacterEvent event) {
         if (tools != null && tools.terminalCaptures()) { boolean[] typed={false}; ImGuiIdeRuntime.inContext(()->typed[0]=tools.terminalCharacter(event)); if (typed[0]) return true; }
         if (tools != null) {boolean[] handled={false};ImGuiIdeRuntime.inContext(()->handled[0]=tools.character(event));if(handled[0])return true;}
@@ -1159,7 +1537,12 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
             if (palette.isOpen()) { palette.close(); return true; }
             // The component editor's editing panel takes Esc itself (cancel) instead of closing windows or the IDE.
             if (JsonTreeEditor.popupFocused) { ImGuiIdeRuntime.key(key, event.scancode(), GLFW.GLFW_PRESS, event.modifiers()); return true; }
+            if (tools != null && tools.outputInputActive()) {
+                ImGuiIdeRuntime.key(key, event.scancode(), GLFW.GLFW_PRESS, event.modifiers());
+                return true;
+            }
             if (tools!=null&&tools.endLayoutEditing())return true;
+            if (tools!=null&&tools.dismissCollaboration())return true;
             if (tools!=null&&tools.codeArea.dismissMarks())return true;
             if (completionOpen) completionOpen = false;
             else if(tools!=null&&tools.escape())return true;
@@ -1177,6 +1560,15 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
             var split = tools == null ? null : tools.focusedSplit();
             var target = split != null && split.document() != null ? split.document() : current;
             ImGuiIdeRuntime.inContext(() -> save(target)); return true;
+        }
+        if (ctrl && (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER)
+                && (tools == null || tools.codeArea.focused() || tools.focusedSplit() != null)) {
+            var split = tools == null ? null : tools.focusedSplit();
+            var target = split == null ? current : split.document();
+            if (target != null && !target.lua() && !target.path.endsWith(".mcfunction")) {
+                ImGuiIdeRuntime.inContext(() -> save(target));
+            } else ImGuiIdeRuntime.inContext(this::toggleRun);
+            return true;
         }
         if (ctrl && key == GLFW.GLFW_KEY_N) { createDialog(ImGuiIdeDocument.Kind.LUA, "file", ""); return true; }
         if (ctrl && key == GLFW.GLFW_KEY_I) { ImGuiIdeRuntime.inContext(() -> { idShortcutClose = true; openInsert(true); }); return true; }
@@ -1206,6 +1598,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         if (!suspended) WindowChrome.release();
         if (suspended) { ImGuiIdeRuntime.clearInput(); return; }
         if (disposed) return;
+        if (validConnection()) EditPresenceClient.closed();
         ImGuiIdeRuntime.inContext(() -> documents.values().forEach(ImGuiIdeDocument::capture));
         snapshot(); persist(); disposed = true;
         if (tools != null) tools.close();
@@ -1216,6 +1609,7 @@ public final class ImGuiIdeScreen extends Screen implements NativeUiScreen, Exte
         ImGuiIdeRuntime.clearInput(); super.removed();
     }
     int renderedFrames() { return frameCount; }
+    int collaborationDefaultColor() { return tools.controller.nativePersonalization().collaborationColor; }
     private static String metadataKey(ImGuiIdeDocument d) { return (d.kind == ImGuiIdeDocument.Kind.RESOURCEPACK ? "resourcepack:" : d.kind == ImGuiIdeDocument.Kind.DATAPACK ? "datapack:" : "lua:") + d.path; }
     void probeDocument(ImGuiIdeDocument doc) { documents.put(doc.key(), doc); current = selectTab = doc; }
     ImGuiToolWorkspace probeWorkspace() { return tools; }

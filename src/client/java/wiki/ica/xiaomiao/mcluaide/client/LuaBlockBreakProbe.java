@@ -109,11 +109,10 @@ final class LuaBlockBreakProbe {
                 """;
         var run = onClient(client, () -> debug ? ScriptManager.start("block_break_network_probe", source, text -> {}, result -> {})
                 : ScriptManager.startNormal("block_break_network_probe", source, text -> {}, result -> {})).get(10, TimeUnit.SECONDS);
-        LuaIdeScreen ide = null;
         try {
             await(() -> run.outputLines().stream().anyMatch(line -> line.startsWith("事件注册 ID：")) || !run.isRunning());
             require(run.isRunning(), "Exact user script ended before player break: " + run.result());
-            ide = onClient(client, () -> { var screen = new LuaIdeScreen(null, "block_break_network_probe"); client.setScreen(screen); return screen; }).get(10, TimeUnit.SECONDS);
+            onClient(client, () -> { client.setScreen(new ImGuiIdeScreen(null, "block_break_network_probe")); return null; }).get(10, TimeUnit.SECONDS);
             BlockPos target = server.submit(() -> {
                 ServerPlayer player = server.getPlayerList().getPlayer(owner); player.setGameMode(GameType.CREATIVE);
                 BlockPos pos = player.blockPosition().offset(1, 1, 0); player.level().setBlock(pos, Blocks.STONE.defaultBlockState(), 3); return pos;
@@ -133,12 +132,17 @@ final class LuaBlockBreakProbe {
             }
             require(run.isRunning(), "Client break callback failed: " + run.result());
             long count = run.outputLines().stream().filter(line -> line.contains("\tminecraft:stone\t")).count(); require(count == 1, "Client break callback not exactly once: " + run.outputLines());
-            LuaIdeScreen screen = ide;
+            ImGuiIdeScreen screen = onClient(client, () -> {
+                var opened = new ImGuiIdeScreen(null, "block_break_network_probe");
+                client.setScreen(opened);
+                return opened;
+            }).get(10, TimeUnit.SECONDS);
+            await(() -> screen.controller() != null);
             boolean visible = onClient(client, () -> {
-                client.setScreen(screen);
-                var sync = LuaIdeScreen.class.getDeclaredMethod("syncExecutionState"); sync.setAccessible(true); sync.invoke(screen);
-                var history = LuaIdeScreen.class.getDeclaredField("outputLines"); history.setAccessible(true);
-                return ((List<?>)history.get(screen)).stream().anyMatch(line -> line.toString().contains("\tminecraft:stone\t"));
+                var controller = screen.controller();
+                var sync = LuaIdeController.class.getDeclaredMethod("syncExecutionState"); sync.setAccessible(true); sync.invoke(controller);
+                var history = LuaIdeController.class.getDeclaredField("outputLines"); history.setAccessible(true);
+                return ((List<?>) history.get(controller)).stream().anyMatch(line -> line.toString().contains("\tminecraft:stone\t"));
             }).get(10, TimeUnit.SECONDS);
             require(visible, "Block break output did not reach IDE log");
             System.out.println("Exact user onBlockBroken script network check passed (debug=" + debug + "): " + run.outputLines().stream().filter(line -> line.contains("\tminecraft:stone\t")).findFirst().orElseThrow());

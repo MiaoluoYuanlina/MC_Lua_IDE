@@ -15,7 +15,7 @@ import java.util.List;
 final class SplitEditorPane {
 	static final String ID = "NATIVE_SPLIT";
 	private final ImGuiIdeScreen owner;
-	private LuaIdeScreen model;
+	private LuaIdeController model;
 	private NativeCodeArea area;
 	private ImGuiIdeDocument document;
 	private String documentKey = "", lastSource;
@@ -25,7 +25,7 @@ final class SplitEditorPane {
 	private void ensure() {
 		if (model != null) return;
 		var client = Minecraft.getInstance();
-		model = new LuaIdeScreen(null, "", owner);
+		model = new LuaIdeController(owner);
 		model.init(client.getWindow().getGuiScaledWidth(), client.getWindow().getGuiScaledHeight());
 		area = new NativeCodeArea(model);
 	}
@@ -33,6 +33,7 @@ final class SplitEditorPane {
 	/** The document shown here, or null. */
 	ImGuiIdeDocument document() { return document; }
 	boolean focused() { return area != null && area.focused(); }
+	int cursorOffset() { return model == null ? 0 : model.nativeCursor(); }
 	void beginFrame() { if (area != null) area.beginFrame(); }
 	NativeCodeArea area() { ensure(); return area; }
 
@@ -49,8 +50,12 @@ final class SplitEditorPane {
 		ImGui.sameLine();
 		ImGui.textDisabled(document.dirty() ? LuaUiText.text("● 未保存 · Ctrl+S 保存", "● unsaved · Ctrl+S saves") : document.path);
 		syncIn();
+		owner.collaborationConflict(document);
+		int defaultColor = owner.collaborationDefaultColor();
+		EditPresenceClient.banner(document, defaultColor);
 		ImGuiIdeRuntime.pushEditorFont(ImGui.getFontSize() * model.nativePersonalization().fontPercent / 100f);
-		try { area.render(document); } finally { ImGui.popFont(); }
+		try { area.render(document, defaultColor, owner.controller().nativePersonalization().cursorBlink); }
+		finally { ImGui.popFont(); }
 		syncOut();
 	}
 

@@ -277,6 +277,15 @@ final class DatapackWorkspaceManager {
 		return target;
 	}
 
+	static String collaborationName(MinecraftServer server, Path path) {
+		Path root = root(server);
+		if (!path.startsWith(root)) return null;
+		String name = root.relativize(path).toString().replace('\\', '/');
+		if (!name.startsWith(PREFIX)) return null;
+		name = name.substring(PREFIX.length());
+		return name.contains("/") && editableFileName(name) ? name : null;
+	}
+
 	private static Path resolve(Path datapackRoot, String name) throws IOException {
 		if (GitWorkspaceService.restoring()) throw new IOException("Git 正在恢复工作区，请稍后读取或保存数据包");
 		if (name == null || name.isBlank() || name.length() > 240 || name.contains("\\")) throw new IOException("无效数据包路径");

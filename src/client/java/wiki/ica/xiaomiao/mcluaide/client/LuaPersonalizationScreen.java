@@ -91,6 +91,7 @@ final class LuaPersonalizationScreen extends Screen {
                 draft.backgroundOpacity=NativeUi.integer("背景不透明度 %",draft.backgroundOpacity,0,80);
                 draft.backgroundFit=NativeUi.combo("背景图像拉伸模式",draft.backgroundFit,LuaPersonalizationSettings.BackgroundFit.values());
                 draft.backgroundAlignment=NativeUi.combo("背景图像对齐",draft.backgroundAlignment,List.of(LuaPersonalizationSettings.BackgroundAlignment.values()),v->LuaUiText.text(v.label));
+                draft.collaborationColor = NativeUi.color(LuaUiText.text("协作编辑背景色", "Collaboration background"), draft.collaborationColor);
             }
             case WINDOW -> {
                 draft.resizeDockWhenLocked=NativeUi.check("固定布局后仍可调整边框",draft.resizeDockWhenLocked);
@@ -120,7 +121,7 @@ final class LuaPersonalizationScreen extends Screen {
 		boolean contains(double x, double y) { return x >= left && x < right && y >= top && y < bottom; }
 	}
 
-	private final LuaIdeScreen previous;
+	private final LuaIdeController previous;
 	private final LuaPersonalizationSettings draft;
 	private final List<Hit> hits = new ArrayList<>();
 	private Section section = Section.TEXT;
@@ -154,7 +155,7 @@ final class LuaPersonalizationScreen extends Screen {
 	private int shortcutModifiers = LuaWindowShortcuts.CTRL, shortcutFunction = 1;
 	private boolean shortcutChoicesOpen;
 
-	LuaPersonalizationScreen(LuaIdeScreen previous, LuaPersonalizationSettings current) {
+	LuaPersonalizationScreen(LuaIdeController previous, LuaPersonalizationSettings current) {
 		super(Component.literal(LuaUiText.text("MC Lua IDE · 个性化")));
 		this.previous = previous;
 		this.draft = current.copy();
@@ -657,6 +658,12 @@ final class LuaPersonalizationScreen extends Screen {
 					case NONE -> LuaUiText.text("原始大小"); case CONTAIN -> LuaUiText.text("完整显示");
 					case COVER -> LuaUiText.text("裁剪铺满"); case STRETCH -> LuaUiText.text("拉伸填充");
 				}, () -> draft.backgroundFit = next(draft.backgroundFit));
+		y = selector(graphics, mouseX, mouseY, y, LuaUiText.text("协作编辑背景色", "Collaboration background"),
+				LuaUiText.text("循环选择紫、青、黄和红。", "Cycle through purple, cyan, yellow and red."),
+				String.format("#%06X", draft.collaborationColor & 0xFFFFFF), () -> {
+					var colors = List.of(0x70742DB0, 0x70267787, 0x70A16E27, 0x70983959);
+					draft.collaborationColor = colors.get((colors.indexOf(draft.collaborationColor) + 1) % colors.size());
+				});
 		return renderBackgroundAlignment(graphics, mouseX, mouseY, y);
 	}
 
@@ -877,7 +884,7 @@ final class LuaPersonalizationScreen extends Screen {
 	}
 
 	@Override public void onClose() {
-		if (!embedded) { minecraft.setScreen(previous); return; }
+		if (!embedded) return;
 		if (closing) return;
 		closing = true;
 		int targetX = dockSide == DockSide.LEFT ? -(panelRight - panelLeft) - 12

@@ -18,6 +18,8 @@ import wiki.ica.xiaomiao.mcluaide.McLuaIdeMod;
 import wiki.ica.xiaomiao.mcluaide.api.McLuaIdeApi;
 import wiki.ica.xiaomiao.mcluaide.api.McLuaIdeDocsApi;
 import wiki.ica.xiaomiao.mcluaide.network.LuaApiDescriptorCodec;
+import wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration;
+import wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.Kind;
 import wiki.ica.xiaomiao.mcluaide.network.LuaLimits;
 import wiki.ica.xiaomiao.mcluaide.network.LuaProtocol;
 
@@ -143,7 +145,7 @@ public final class LuaServerNetworking {
 			LuaProtocol.Action.GIT_COMMIT, LuaProtocol.Action.GIT_RESTORE, LuaProtocol.Action.SET_SERVER_PACK, LuaProtocol.Action.SET_MCP_SERVER,
 			LuaProtocol.Action.RELOAD_DATAPACKS, LuaProtocol.Action.DEBUG_CONTROL, LuaProtocol.Action.SET_DEBUG_GAME_PAUSE,
 			LuaProtocol.Action.TERMINAL_OPEN, LuaProtocol.Action.TERMINAL_CLOSE, LuaProtocol.Action.CREATE_SNAPSHOT,
-			LuaProtocol.Action.RESTORE_SNAPSHOT);
+			LuaProtocol.Action.RESTORE_SNAPSHOT, LuaProtocol.Action.COLLAB_CONFIG, LuaProtocol.Action.COLLAB_SAVE);
 
 	private static String auditTarget(LuaProtocol.Action action, LuaProtocol.Request request) {
 		String target = request.name() == null ? "" : request.name();
@@ -193,7 +195,22 @@ public final class LuaServerNetworking {
 				case CLEAR_MCP_SERVER_LOGS -> sendSuccess(player, request, LuaServerMcpService.clearLogs(server).encode());
 				case MCP_TOOL -> completeAsync(server, player, request,
 						LuaServerMcpService.clientCall(server, player, request.name(), com.google.gson.JsonParser.parseString(request.body()).getAsJsonObject()));
-				case ACCESS -> sendSuccess(player, request, Integer.toString(LuaProtocol.VERSION));
+				case ACCESS -> {
+					sendSuccess(player, request, Integer.toString(LuaProtocol.VERSION));
+					LuaCollaborationService.state(server, player);
+				}
+				case COLLAB_CONFIG -> {
+					if (!request.body().equals("true") && !request.body().equals("false"))
+						throw new IllegalArgumentException("无效的协作模式设置");
+					LuaCollaborationService.configure(server, Boolean.parseBoolean(request.body()));
+					sendSuccess(player, request, request.body());
+				}
+				case COLLAB_SAVE -> {
+					LuaCollaborationService.save(server, player, request.name(), LuaCollaboration.Save.decode(request.body()));
+					sendSuccess(player, request, "saved");
+				}
+				case COLLAB_READ_RESOURCE -> sendSuccess(player, request, LuaCollaborationService.readResource(server, request.name()));
+				case COLLAB_LIST_RESOURCES -> sendSuccess(player, request, LuaCollaborationService.listResources(server));
 				case RELOAD_DATAPACKS -> completeAsync(server, player, request, LuaDatapackReload.reload(server));
 				case GET_SERVER_PACK, BEGIN_SERVER_PACK_UPLOAD, SERVER_PACK_UPLOAD_CHUNK,
 						FINISH_SERVER_PACK_UPLOAD, CANCEL_SERVER_PACK_UPLOAD, SET_SERVER_PACK -> {
@@ -231,15 +248,21 @@ public final class LuaServerNetworking {
 				}).thenCompose(result -> server.submit(() -> { notifyCatalogChanged(server); return result; })));
 				case GET_AUDIT_LOG -> sendSuccess(player, request, LuaAuditLog.recent(300));
 				case GET_COMMAND_REFERENCE -> sendSuccess(player, request, LuaCommandReference.build(server.getCommands().getDispatcher(), player.createCommandSourceStack()));
-				case FILE_PRESENCE -> sendSuccess(player, request, LuaEditPresence.report(player.getUUID(), player.getName().getString(), request.body()));
+				case FILE_PRESENCE -> sendSuccess(player, request, LuaEditPresence.report(player.getUUID(),
+						player.getName().getString(), request.body(), LuaCollaborationService.enabled(server), id -> {
+							var peer = server.getPlayerList().getPlayer(id);
+							return peer != null && isAdministrator(server, peer);
+						}));
 				case SAVE_CHECKED -> {
-					LuaEditPresence.saveChecked(request.name(), player.getName().getString(), request.body());
+					String source = LuaEditPresence.saveChecked(request.name(), player.getName().getString(), request.body());
+					LuaCollaborationService.changed(server, player, Kind.LUA, request.name(), source);
 					sendSuccess(player, request, "saved");
 				}
 				case READ -> sendSuccess(player, request, ServerScriptManager.read(request.name()));
 				case SAVE -> {
 					ServerScriptManager.save(request.name(), request.body());
 					LuaEditPresence.saved(request.name(), player.getName().getString());
+					LuaCollaborationService.changed(server, player, Kind.LUA, request.name(), request.body());
 					sendSuccess(player, request, "saved");
 				}
 				case DELETE -> sendSuccess(player, request,
@@ -262,6 +285,7 @@ public final class LuaServerNetworking {
 						DatapackWorkspaceManager.previewChunk(server, request.name(), request.body()));
 				case SAVE_DATAPACK_FILE -> {
 					DatapackWorkspaceManager.save(server, request.name(), request.body());
+					LuaCollaborationService.changed(server, player, Kind.DATAPACK, request.name(), request.body());
 					sendSuccess(player, request, "saved");
 				}
 				case CREATE_DATAPACK_FILE -> {
@@ -395,6 +419,7 @@ public final class LuaServerNetworking {
 			boolean debugEnabled)
 			throws Exception {
 		ServerScriptManager.save(request.name(), request.body());
+		LuaCollaborationService.changed(server, player, Kind.LUA, request.name(), request.body());
 		UUID owner = player.getUUID();
 		long runId = request.requestId();
 		ServerScriptManager.start(server, owner, request.name(), request.body(), debugEnabled,
@@ -442,6 +467,7 @@ public final class LuaServerNetworking {
 		if (function instanceof MacroFunction<?>)
 			throw new IllegalArgumentException("宏函数需要参数；目前请通过游戏内 /function 指令运行宏函数");
 		DatapackWorkspaceManager.save(server, request.name(), request.body());
+		LuaCollaborationService.changed(server, player, Kind.DATAPACK, request.name(), request.body());
 		UUID owner = player.getUUID();
 		long runId = request.requestId();
 		AtomicInteger outputCount = new AtomicInteger();

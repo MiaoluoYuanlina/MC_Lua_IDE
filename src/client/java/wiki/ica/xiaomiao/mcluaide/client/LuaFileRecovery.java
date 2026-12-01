@@ -36,6 +36,7 @@ final class LuaFileRecovery {
 	private final Map<String, Entry> entries = new LinkedHashMap<>();
 	private final Map<String, Draft> pending = new LinkedHashMap<>(); // null means explicit discard
 	private final Map<String, Draft> failed = new LinkedHashMap<>();
+	private LuaFileRecovery previousSession;
 	private boolean writing;
 	private volatile String failure = "";
 
@@ -59,20 +60,36 @@ final class LuaFileRecovery {
 			}
 		} catch (IOException error) { fail(error); }
 	}
-	synchronized List<Entry> entries() {
-		return entries.values().stream().sorted(Comparator.comparingLong(Entry::updated).reversed()).toList();
+	synchronized LuaFileRecovery includePreviousSession(LuaFileRecovery previous) {
+		previousSession = previous;
+		return this;
 	}
-	String failure() { return failure; }
+	synchronized List<Entry> entries() {
+		var visible = new LinkedHashMap<>(entries);
+		if (previousSession != null) {
+			for (Entry entry : previousSession.entries()) visible.putIfAbsent(entry.id(), entry);
+		}
+		return visible.values().stream().sorted(Comparator.comparingLong(Entry::updated).reversed()).toList();
+	}
+	private synchronized LuaFileRecovery storeFor(String id) {
+		return !entries.containsKey(id) && previousSession != null && previousSession.contains(id) ? previousSession : this;
+	}
+	private synchronized boolean contains(String id) { return entries.containsKey(id); }
+	synchronized String failure() {
+		return failure.isEmpty() && previousSession != null ? previousSession.failure() : failure;
+	}
 	void save(Draft draft) {
 		validate(draft.entry());
 		if (draft.entry().image() != (draft.image() != null)) throw new IllegalArgumentException("恢复图片与元信息不一致");
 		if (draft.source().length() > LuaProtocol.MAX_SCRIPT_CHARS || draft.savedSource().length() > LuaProtocol.MAX_SCRIPT_CHARS)
 			throw new IllegalArgumentException("恢复文本超过编辑器限制");
-		synchronized (this) { entries.put(draft.entry().id(), draft.entry()); enqueue(draft.entry().id(), draft); }
+		var store = storeFor(draft.entry().id());
+		synchronized (store) { store.entries.put(draft.entry().id(), draft.entry()); store.enqueue(draft.entry().id(), draft); }
 	}
 	void discard(String id) {
 		path(id); // never accept a path from a document or UI
-		synchronized (this) { entries.remove(id); enqueue(id, null); }
+		var store = storeFor(id);
+		synchronized (store) { store.entries.remove(id); store.enqueue(id, null); }
 	}
 	private void enqueue(String id, Draft draft) {
 		failed.remove(id);
@@ -99,6 +116,7 @@ final class LuaFileRecovery {
 	synchronized void retryFailures() {
 		Map<String, Draft> retry = new LinkedHashMap<>(failed);
 		for (var entry : retry.entrySet()) enqueue(entry.getKey(), entry.getValue());
+		if (previousSession != null) previousSession.retryFailures();
 	}
 	CompletableFuture<Void> flush() { return CompletableFuture.runAsync(() -> { }, WRITER); }
 	CompletableFuture<Draft> read(String id) {
@@ -108,7 +126,7 @@ final class LuaFileRecovery {
 		}, WRITER);
 	}
 	Draft readNow(String id) throws IOException {
-		Path file = path(id);
+		Path file = storeFor(id).path(id);
 		if (Files.size(file) > MAX_ARCHIVE_BYTES) throw new IOException("恢复文件过大");
 		try (ZipFile zip = new ZipFile(file.toFile(), StandardCharsets.UTF_8)) {
 			Entry entry = readEntry(zip);

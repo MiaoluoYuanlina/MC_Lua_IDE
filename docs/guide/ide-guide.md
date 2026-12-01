@@ -13,6 +13,8 @@ The IDE front end is a standalone Dear ImGui interface. It is not an Axiom plugi
 
 *File* opens the three workspaces (Lua, datapacks, resource packs); *UI & windows → View* opens every editor and tool. Drag a window title to dock, split or merge into tabs; layout and open files are saved. Editor colours, fonts, background image and cursor come from the personalization settings; the menus offer font size and UI scale. **F12** opens the debug page, per-feature shortcut settings, and the drag-and-drop HUD layout editor (right-click for UI settings).
 
+Use **UI & windows → Workspaces** to save and restore named sets of window positions, docking, visibility and main editor tabs. Workspaces are stored on the client for each world or server and player. The IDE prompts you to save any modified tabs that restoring the workspace would close.
+
 Right-click to upload into a directory or download a file. Lua and datapacks use the server workspaces. Resource packs use the client workspace. Within the datapack and resource pack windows, choose a pack before uploading. Each file can be up to 512 MiB. Uploading preserves existing files with the same name.
 
 Open **File → Server File Manager** in the native UI to start in the server game directory. Use the sidebar for filesystem roots and common mount locations, enter an absolute server path, or double-click a folder. The context menu transfers individual files. For a dedicated server, the host administrator sets `enabled=true` in `config/mc_lua_ide/server-files.properties` and restarts the server. This gives OP-level-4 players access to files available to the server process. Both the client and server need a version that includes the feature.
@@ -60,6 +62,9 @@ Third-party windows implement `McLuaIdeWindowApi.NativeContent`. Legacy `Content
 
 ## Several administrators, audit log and backups
 
+- **Collaborative editing** is off by default. An administrator can enable it under **Tools → Server configuration → Collaboration**. Lua, datapack, resource pack text, and text opened through the server file manager save automatically and sync to other administrators. Server-side resource pack copies appear under **Shared resource pack text**.
+- **Incoming edits** tint the affected lines purple. Hover over a marked line to see the author, and press Esc to dismiss that update. Set the color under **Personalization → Background → Collaboration background**. The editor merges disjoint changes and keeps a local draft when changes overlap.
+- Click a player name above the editor to set or reset that player's highlight color on this client. When collaborative editing is enabled, the editor shows other players' carets in the same file using the inverse of their highlight colors.
 - **Who else is editing:** the IDE reports its open files every few seconds; when another administrator has the same file open, a line above the editor says so, marked `*` when they have unsaved changes.
 - **Save conflicts:** saving a Lua script is refused when someone else (another administrator, MCP) changed it since your editor loaded it. The dialog offers to compare with the server's version, overwrite it, or discard yours and load theirs.
 - **Audit log** (command palette → *Show audit log*): the server writes who saved, deleted, ran, stopped or reconfigured what (IDE and `/lua` commands) to `config/mc_lua_ide/audit.log` (one JSON object per line, rotated at 1 MB, three old files kept). The pane shows the newest 300 entries with a filter. Keystrokes in terminals are not logged.
@@ -72,7 +77,7 @@ The first time the IDE opens on a computer it shows a **Welcome** page with the 
 
 ## Terminal
 
-Open it from *UI & windows → View → Terminal*, **Ctrl+\`**, or the command palette. **+** starts a shell on this computer (PowerShell, PowerShell 7, Command Prompt, Git Bash, WSL on Windows; `$SHELL`, bash, zsh, sh elsewhere) or a server terminal.
+Open it from *UI & windows → View → Run & debug → Terminal*, **Ctrl+\`**, or the command palette. **+** starts a shell on this computer (PowerShell, PowerShell 7, Command Prompt, Git Bash, WSL on Windows; `$SHELL`, bash, zsh, sh elsewhere) or a server terminal.
 
 - **Local terminal** runs on the player's own computer. Windows uses ConPTY (Windows 10 1809 or newer) through Java's foreign-function API, so no native library is shipped. Linux and macOS use the system `script` utility to allocate a pseudo terminal; that path has not been tested on real machines here, and the size is set when the program starts and then synchronised with `stty`.
 - **Emulation:** cursor addressing, scroll regions, 16/256/true colour, alternate screen (vim, less, htop), 5000 lines of scrollback (Shift+PageUp/PageDown or the wheel), wide characters, DEC line drawing, bracketed paste, application cursor keys, mouse reporting (1000/1002/1003/1006), window title.

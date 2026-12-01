@@ -70,38 +70,22 @@ public final class McLuaIdeClient implements ClientModInitializer {
 			if (Boolean.getBoolean("mc_lua_ide.imGuiProbe")) ImGuiIdeProbe.tick(client);
 				GameControl.tick(client);
 				if (Boolean.getBoolean("mc_lua_ide.gameControlProbe")) GameControlProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.fileRecoveryProbe")) LuaFileRecoveryProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.gitProbe")) LuaGitProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.toolsProbe")) LuaToolsProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.sleepProbe")) LuaSleepProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.intervalProbe")) LuaIntervalProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.entitySpawnProbe")) LuaEntitySpawnProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.runtimeWarningsProbe")) LuaRuntimeWarningsProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.containerProbe")) LuaContainerProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.variableCopyProbe")) LuaVariableCopyProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.hudLayoutProbe")) LuaHudLayoutProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.localizedNamesProbe")) LuaLocalizedNamesProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.editorContextProbe")) LuaEditorContextProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.textJsonProbe")) LuaTextJsonProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.insertSoundProbe")) LuaInsertSoundProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.windowShortcutsProbe")) LuaWindowShortcutsProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.colorPickerProbe")) LuaColorProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.blockBreakProbe")) LuaBlockBreakProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.mcpProbe")) LuaMcpProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.aiProbe")) LuaAiProbe.tick(client);
 			if (System.getProperty("mc_lua_ide.oggPlaybackProbe") != null) LuaOggPlaybackProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.soundSeekProbe")) LuaSeekSoundProbe.tick(client);
 			if (System.getProperty("mc_lua_ide.packCatalogProbe") != null) LuaResourceCatalogProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.argumentCompletionProbe")) LuaArgumentCompletionProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.functionEditorProbe")) LuaFunctionEditorProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.breakpointProbe")) LuaBreakpointProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.debugGamePauseProbe")) LuaDebuggerGamePauseProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.directoryInputProbe")) LuaDirectoryInputProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.directoryContextProbe")) LuaDirectoryContextProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.scriptCommandProbe")) LuaScriptCommandProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.personalizationProbe")) LuaPersonalizationProbe.tick(client);
 			if (Boolean.getBoolean("mc_lua_ide.largeFileProbe")) LuaLargeFileProbe.tick(client);
-			if (Boolean.getBoolean("mc_lua_ide.editorInteractionProbe")) LuaEditorInteractionProbe.tick(client);
 			while (openIdeKey.consumeClick()) openIde(client);
 			while (openDebugKey.consumeClick()) {
 				if (client.screen == null && client.player != null)
@@ -212,10 +196,6 @@ public final class McLuaIdeClient implements ClientModInitializer {
 				return;
 			}
 			ScriptManager.ScriptExecution active = ScriptManager.activeExecution();
-			if (ImGuiIdeRuntime.fontFallback()) {
-				client.setScreen(new LuaIdeScreen(client.screen, active == null ? "" : active.name()));
-				return;
-			}
 			if(!ImGuiIdeRuntime.available()) {if(client.player!=null)client.player.sendSystemMessage(Component.literal("新版 UI 渲染器不可用，请查看客户端日志并重启；未保存代码可从恢复草稿找回。"));return;}
 			client.setScreen(new ImGuiIdeScreen(client.screen, active == null ? "" : active.name()));
 		}));

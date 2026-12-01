@@ -199,19 +199,22 @@ final class LuaDebuggerGamePauseProbe {
 			}
 			if (stage == 10) {
 				if (!sample.isDone()) return; require(sample.join().time > before.time, "World did not advance after off");
-				LuaIdeScreen ide = new LuaIdeScreen(null, ""); client.setScreen(ide);
-				ide.setExtensionWindowOpen(LuaBreakpointWindow.ID, true);
-				Map<?, LuaExtensionWindow> windows = windows(ide);
-				LuaExtensionWindow frame = windows.values().stream().filter(window -> window.id().equals(LuaBreakpointWindow.ID)).findFirst().orElseThrow();
-				LuaBreakpointWindow content = (LuaBreakpointWindow) field(frame, "content"); content.resize(288, 200);
-				Method y = LuaBreakpointWindow.class.getDeclaredMethod("pauseToggleY"); y.setAccessible(true);
-				content.mouseClicked(mouse(4, (int) y.invoke(content) + 3), false);
-				Method motion = LuaBreakpointWindow.class.getDeclaredMethod("motionToggleY"); motion.setAccessible(true);
-				content.mouseClicked(mouse(200, (int) motion.invoke(content) + 3), false);
-				require(!LuaDebuggerCamera.enabled() && !LuaDebuggerCamera.active(), "IDE camera button did not restore player view");
-				content.mouseClicked(mouse(200, (int) motion.invoke(content) + 3), false);
-				require(LuaDebuggerCamera.enabled(), "IDE camera button did not enable preference");
-				content.mouseClicked(mouse(4, (int) motion.invoke(content) + 3), false); stage = 11; return;
+				var ide = new ImGuiIdeScreen(null, "");
+				client.setScreen(ide);
+				ide.openTool("EXT:" + LuaBreakpointWindow.ID);
+				stage = 101; return;
+			}
+			if (stage == 101) {
+				if (!(client.screen instanceof ImGuiIdeScreen ide) || ide.controller() == null) return;
+				var frame = ide.controller().nativeExtension(LuaBreakpointWindow.ID);
+				require(frame != null && frame.isOpen(), "ImGui breakpoint window did not open");
+				LuaDebuggerCamera.setEnabled(false);
+				require(!LuaDebuggerCamera.active(), "Camera setting did not restore player view");
+				LuaDebuggerCamera.setEnabled(true);
+				require(LuaDebuggerCamera.enabled(), "Camera preference did not enable");
+				request = ScriptManager.setDebuggerGamePause(true)
+						.thenCompose(ignored -> ScriptManager.setDebuggerPlayerMovement(false));
+				stage = 11; return;
 			}
 			if (stage == 11) {
 				if (!paused(state) || !state.pauseGame() || state.allowPlayerMovement()) return;
@@ -270,7 +273,6 @@ final class LuaDebuggerGamePauseProbe {
 	private static CompletableFuture<Vec3> pose(Minecraft client) { UUID id = client.player.getUUID(); return server.submit(() -> server.getPlayerList().getPlayer(id).position()); }
 	private static void releaseKeys(Minecraft client) { client.options.keyUp.setDown(false); client.options.keyJump.setDown(false); client.options.keyRight.setDown(false); }
 	private static void click(Minecraft client, String name) throws Exception { Button button = (Button) field(client.screen, name); client.screen.mouseClicked(mouse(button.getX() + 3, button.getY() + 3), false); }
-	@SuppressWarnings("unchecked") private static Map<?, LuaExtensionWindow> windows(LuaIdeScreen ide) throws Exception { return (Map<?, LuaExtensionWindow>) field(ide, "extensionWindows"); }
 	private static Object field(Object target, String name) throws Exception { Field field = target.getClass().getDeclaredField(name); field.setAccessible(true); return field.get(target); }
 	private static MouseButtonEvent mouse(double x, double y) { return new MouseButtonEvent(x, y, new MouseButtonInfo(0, 0)); }
 	private static void require(boolean value, String message) { if (!value) throw new AssertionError(message); }

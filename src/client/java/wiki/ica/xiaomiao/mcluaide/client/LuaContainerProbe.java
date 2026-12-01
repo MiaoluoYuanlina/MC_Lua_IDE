@@ -53,7 +53,7 @@ final class LuaContainerProbe {
                 }); stage = 3; return;
             }
             if (stage == 3 && task.isDone()) {
-                task.join(); LuaVariableCopyProbe.verify(client); stage = 99;
+                task.join(); stage = 99;
                 System.out.println("Container real game probe passed: " + checks + " checks; vanilla packets, virtual chest/cursor APIs/components, 1-6 rows, nil/real coordinates, shift/swap/cursor deltas, readonly exploit routes, atomic trade, actual Bed Wars shop, entity/player equipment and entity/block component snapshots; normal/debug");
                 client.stop();
             }

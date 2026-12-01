@@ -33,7 +33,7 @@ final class LuaApiExportScreen extends Screen {
         NativeUi.action(overwriteTarget==null?"导出 Markdown":"确认覆盖",this::save);imgui.ImGui.endDisabled();
         NativeUi.status(status);
     }
-	private final LuaIdeScreen previous;
+	private final LuaIdeController previous;
 	private Path directory = FabricLoader.getInstance().getGameDir().toAbsolutePath().normalize();
 	private List<Path> directories = List.of();
 	private final List<Button> directoryButtons = new ArrayList<>();
@@ -59,7 +59,7 @@ final class LuaApiExportScreen extends Screen {
 	private double resizeStartX, resizeStartY, dragOffsetX, dragOffsetY;
 	private int visibleRows;
 
-	LuaApiExportScreen(LuaIdeScreen previous) {
+	LuaApiExportScreen(LuaIdeController previous) {
 		super(Component.literal(LuaUiText.text("MC Lua IDE · 导出当前 API")));
 		this.previous = previous;
 	}
@@ -482,7 +482,7 @@ final class LuaApiExportScreen extends Screen {
 	}
 
 	@Override public void onClose() {
-		if (!embedded) { minecraft.setScreen(previous); return; }
+		if (!embedded) return;
 		if (closing) return;
 		closing = true;
 		int targetX = dockSide == DockSide.LEFT ? -(right - left) - 12

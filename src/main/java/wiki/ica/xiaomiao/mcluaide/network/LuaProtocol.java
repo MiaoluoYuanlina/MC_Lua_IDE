@@ -43,6 +43,8 @@ public final class LuaProtocol {
 		PayloadTypeRegistry.clientboundPlay().register(CatalogChanged.TYPE, CatalogChanged.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(LuaSeekSound.TYPE, LuaSeekSound.CODEC);
 		PayloadTypeRegistry.clientboundPlay().registerLarge(LuaMcpFileChanged.TYPE, LuaMcpFileChanged.CODEC, MAX_FILE_PACKET_BYTES);
+		PayloadTypeRegistry.clientboundPlay().register(LuaCollaboration.State.TYPE, LuaCollaboration.State.CODEC);
+		PayloadTypeRegistry.clientboundPlay().registerLarge(LuaCollaboration.Change.TYPE, LuaCollaboration.Change.CODEC, MAX_FILE_PACKET_BYTES);
 		PayloadTypeRegistry.serverboundPlay().register(
 				ClientResourcePackResponse.TYPE, ClientResourcePackResponse.CODEC);
 		PayloadTypeRegistry.serverboundPlay().register(MouseState.TYPE, MouseState.CODEC);
@@ -54,6 +56,7 @@ public final class LuaProtocol {
 		if (actionId < 0 || actionId >= Action.values().length) return MAX_CONTROL_CHARS;
 		return switch (Action.byId(actionId)) {
 			case SAVE, RUN, RUN_NORMAL, RUN_FUNCTION, SAVE_DATAPACK_FILE, CREATE_DATAPACK_FILE, MCP_TOOL, SAVE_CHECKED -> MAX_SCRIPT_CHARS;
+			case COLLAB_SAVE -> MAX_SCRIPT_CHARS + 80;
 			default -> MAX_CONTROL_CHARS;
 		};
 	}
@@ -62,6 +65,7 @@ public final class LuaProtocol {
 		if (actionId < 0 || actionId >= Action.values().length) return MAX_RESPONSE_CHARS;
 		return switch (Action.byId(actionId)) {
 			case READ, READ_DATAPACK_FILE, GET_COMMAND_REFERENCE -> MAX_SCRIPT_CHARS;
+			case COLLAB_READ_RESOURCE -> MAX_SCRIPT_CHARS + 1;
 			default -> MAX_RESPONSE_CHARS;
 		};
 	}
@@ -150,7 +154,11 @@ public final class LuaProtocol {
 		RESTORE_SNAPSHOT,
 		/** Every command of the server with its usage lines, grouped by vanilla and by mod (JSON). */
 		GET_COMMAND_REFERENCE,
-		FILE_TRANSFER;
+		FILE_TRANSFER,
+		COLLAB_CONFIG,
+		COLLAB_SAVE,
+		COLLAB_READ_RESOURCE,
+		COLLAB_LIST_RESOURCES;
 
 		/**
 		 * The number sent on the wire. It is the declaration position, so NEVER reorder or insert constants in the middle:

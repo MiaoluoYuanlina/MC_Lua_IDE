@@ -34,7 +34,10 @@ final class LuaIdeSession {
 	record State(List<Document> documents, String active) { }
 
 	State load() {
-		Properties properties = readProperties(file);
+		return decode(readProperties(file));
+	}
+
+	static State decode(Properties properties) {
 		List<Document> documents = new ArrayList<>();
 		Set<String> keys = new HashSet<>();
 		int count = Math.clamp(integer(properties, "count", 0), 0, MAX_DOCUMENTS);
@@ -56,6 +59,10 @@ final class LuaIdeSession {
 	}
 
 	boolean save(State state) {
+		return writeProperties(file, encode(state));
+	}
+
+	static Properties encode(State state) {
 		Properties properties = new Properties();
 		int index = 0;
 		for (Document document : state.documents()) {
@@ -74,7 +81,7 @@ final class LuaIdeSession {
 		}
 		properties.setProperty("count", Integer.toString(index));
 		properties.setProperty("active", state.active());
-		return writeProperties(file, properties);
+		return properties;
 	}
 
 	private static LuaFunctionFolding.Snapshot readFolds(Properties properties, String prefix) {

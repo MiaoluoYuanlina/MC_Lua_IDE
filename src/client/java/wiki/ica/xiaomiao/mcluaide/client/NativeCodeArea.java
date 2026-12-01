@@ -28,7 +28,7 @@ final class NativeCodeArea {
 	record Reference(int start, int end, int line, String preview) { }
 
 	private static final int MINIMAP_WIDTH = 86;
-	private final LuaIdeScreen model;
+	private final LuaIdeController model;
 	private final Map<Integer, Float> glyphs = new HashMap<>();
 	private List<Row> rows = List.of();
 	private String source = "", document = "", layoutKey = "";
@@ -69,7 +69,7 @@ final class NativeCodeArea {
 	private long hoverSince;
 	private static final java.util.regex.Pattern DOTTED_NAME = java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*");
 
-	NativeCodeArea(LuaIdeScreen model) { this.model = model; }
+	NativeCodeArea(LuaIdeController model) { this.model = model; }
 
 	// ---- state exposed to the workspace -----------------------------------------------------------------------------------
 
@@ -77,7 +77,18 @@ final class NativeCodeArea {
 	/** Screen position of the caret: x, top of its line, and line height. Valid after render(). */
 	float[] caret() { return new float[]{caretX, caretTop, lineHeight}; }
 	boolean focused() { return focused; }
-	void beginFrame() { focused = false; hovered = false; }
+	private ImGuiIdeDocument collaborationHovered;
+
+	void beginFrame() { focused = false; hovered = false; collaborationHovered = null; }
+
+	boolean dismissCollaboration() {
+		if (collaborationHovered == null || collaborationHovered.collaborationHighlight == null) return false;
+		CollaborationClient.dismiss(CollaborationClient.kind(collaborationHovered.kind),
+				collaborationHovered.path, collaborationHovered.collaborationRevision);
+		collaborationHovered.collaborationHighlight = null;
+		collaborationHovered = null;
+		return true;
+	}
 	void focus() { reveal = true; focused = true; focusRequested = true; }
 	boolean minimapVisible() { return minimap; }
 	void setMinimapVisible(boolean value) { minimap = value; }
@@ -315,13 +326,15 @@ final class NativeCodeArea {
 
 	// ---- drawing ----------------------------------------------------------------------------------------------------------
 
-	void render(ImGuiIdeDocument doc) {
+	void render(ImGuiIdeDocument doc, int defaultCollaborationColor, boolean cursorBlink) {
 		if (!document.equals(doc.key())) {
 			document = doc.key(); lastCursor = -1; reveal = true; extraCarets.clear(); snippetStops = new ArrayList<>(); matchKey = ""; analysisKey = "";
 		}
 		drawFindBar(doc);
 		refreshAnalysis(doc);
 		var settings = model.nativePersonalization();
+		float caretOpacity = caretOpacity(cursorBlink, System.nanoTime());
+		int localCaretColor = withCaretOpacity(NativeUi.rgba(settings.cursorColor), caretOpacity);
 		lineHeight = Math.max(6, ImGui.getTextLineHeight() * settings.lineHeight + 3);
 		gutter = ImGui.calcTextSize("000000").x + 28;
 		int flags = ImGuiWindowFlags.NoNavInputs | (settings.codeWordWrap ? 0 : ImGuiWindowFlags.HorizontalScrollbar);
@@ -364,6 +377,10 @@ final class NativeCodeArea {
 		draw.pushClipRect(left, top, right, bottom, true);
 		LuaEditorBackground.renderImGui(settings, left, top, right, bottom);
 		draw.addRectFilled(left, top, originX + scrollX + gutter - 7, bottom, NativeUi.rgba(settings.theme.background()));
+		var collaboration = doc.collaborationHighlight;
+		if (collaboration != null && !collaboration.matches(source)) collaboration = null;
+		int collaborationColor = collaboration == null ? 0
+				: NativeUi.rgba(CollaborationColors.background(collaboration.author(), defaultCollaborationColor));
 		int first = Math.max(0, (int) (scrollY / lineHeight)), last = Math.min(rows.size(), first + (int) (viewHeight / lineHeight) + 3);
 		var errors = doc.analysis.diagnostics();
 		var marks = model.nativeMarks();
@@ -383,6 +400,12 @@ final class NativeCodeArea {
 			float y = originY + index * lineHeight, x = originX + gutter;
 			int visibleStart = offsetAt(row, Math.max(0, left - x), false), visibleEnd = Math.min(row.end, offsetAt(row, Math.max(0, right - x), true) + 2);
 			boolean main = index == 0 || rows.get(index - 1).line != row.line;
+			if (collaboration != null && collaboration.marks(row.line - 1)) {
+				float codeLeft = Math.max(left, originX + scrollX + gutter - 7);
+				draw.addRectFilled(codeLeft, y, right, y + lineHeight, collaborationColor);
+				if (hovered && !overMinimap && mx >= codeLeft && mx < right && my >= Math.max(top, y)
+						&& my < Math.min(bottom, y + lineHeight)) collaborationHovered = doc;
+			}
 			if (paused == row.line) draw.addRectFilled(x, y, right, y + lineHeight, 0x5534BAFF);
 			else if (index == caretRow && selection == cursor && focused) draw.addRectFilled(x - 4, y, right, y + lineHeight, ImGui.getColorU32(ImGuiCol.Header, .28f));
 			boolean error = errors.stream().anyMatch(d -> d.line() == row.line && d.severity() == LuaCodeAnalyzer.Severity.ERROR);
@@ -458,10 +481,10 @@ final class NativeCodeArea {
 				draw.addLine(ax, y + lineHeight - 2, bx, y + lineHeight - 2, 0xFF5555FF, 2);
 			}
 			if (focused) {
-				if (cursor >= row.start && (cursor < row.end || cursor == row.end && (index == rows.size() - 1 || rows.get(index + 1).start != cursor))) drawCaret(draw, settings, row, cursor, x, y);
+				if (cursor >= row.start && (cursor < row.end || cursor == row.end && (index == rows.size() - 1 || rows.get(index + 1).start != cursor))) drawCaret(draw, settings, row, cursor, x, y, localCaretColor);
 				for (var caret : extraCarets)
 					if (caret.cursor() >= row.start && (caret.cursor() < row.end || caret.cursor() == row.end && (index == rows.size() - 1 || rows.get(index + 1).start != caret.cursor())))
-						drawCaret(draw, settings, row, caret.cursor(), x, y);
+						drawCaret(draw, settings, row, caret.cursor(), x, y, localCaretColor);
 			}
 			if (hovered && !overMinimap && my >= y && my < y + lineHeight) hoverOffset = offsetAt(row, mx - x, false);
 		}
@@ -480,6 +503,8 @@ final class NativeCodeArea {
 				if (fold != null) draw.addText(numberX + gutter - 18, y, ImGui.getColorU32(ImGuiCol.Text), folds.collapsed(fold) ? ">" : "v");
 			}
 		}
+		String hoveredPeer = drawCollaboratorCarets(draw, doc, first, last, originX + scrollX + gutter - 7,
+				minimap ? right - MINIMAP_WIDTH : right, top, bottom, defaultCollaborationColor, caretOpacity);
 		if (minimap) drawMinimap(draw, settings, left, top, right, bottom, accent);
 		draw.popClipRect();
 		handleMouse(folds, selection, top, bottom, mx, my, overMinimap);
@@ -516,6 +541,11 @@ final class NativeCodeArea {
 			ImGui.endPopup();
 		}
 		if (focused) ImGui.getIO().setWantTextInput(true);
+		if (!hoveredPeer.isEmpty()) {
+			ImGui.setTooltip(hoveredPeer);
+		} else if (collaborationHovered == doc && collaboration != null) {
+			ImGui.setTooltip(CollaborationClient.tooltip(collaboration.author()));
+		}
 		ImGui.endChild(); ImGui.popStyleColor(); doc.capture();
 		drawPopups();
 	}
@@ -591,14 +621,39 @@ final class NativeCodeArea {
 		ImGui.endPopup();
 	}
 
-	private void drawCaret(imgui.ImDrawList draw, LuaPersonalizationSettings settings, Row row, int cursor, float x, float y) {
-		float cx = x + advance(row, cursor), cw = Math.max(1, settings.cursorWidth);
-		int color = NativeUi.rgba(settings.cursorColor);
-		if (settings.cursorBlink) {
-			float phase = (float) (0.5 + 0.5 * Math.cos(System.nanoTime() / 1.0e9 * Math.PI * 1.6));
-			int alpha = (int) (((color >>> 24) & 255) * (0.12f + 0.88f * phase));
-			color = (color & 0x00FFFFFF) | (alpha << 24);
+	private String drawCollaboratorCarets(imgui.ImDrawList draw, ImGuiIdeDocument doc, int first, int last,
+			float left, float right, float top, float bottom, int defaultColor, float opacity) {
+		var hoveredPlayers = new ArrayList<String>();
+		for (var peer : EditPresenceClient.carets(EditPresenceClient.kind(doc.kind), doc.path, source, doc.saved)) {
+			int index = rowAtOffset(peer.offset());
+			if (index < first || index >= last) continue;
+			var row = rows.get(index);
+			if (peer.offset() > row.end) continue; // A folded line has no visible caret position.
+			float x = originX + gutter + advance(row, peer.offset());
+			float y = originY + index * lineHeight;
+			if (x < left || x >= right || y + lineHeight <= top || y >= bottom) continue;
+			int color = CollaborationColors.cursor(CollaborationColors.background(peer.player(), defaultColor));
+			draw.addRectFilled(x, y, Math.min(x + 2, right), y + lineHeight - 1, withCaretOpacity(NativeUi.rgba(color), opacity));
+			if (hovered && Math.abs(ImGui.getMousePosX() - x) <= 3
+					&& ImGui.getMousePosY() >= Math.max(top, y) && ImGui.getMousePosY() < Math.min(bottom, y + lineHeight))
+				hoveredPlayers.add(peer.player());
 		}
+		return String.join(", ", hoveredPlayers);
+	}
+
+	static float caretOpacity(boolean blink, long nowNanos) {
+		if (!blink) return 1;
+		float phase = (float) (0.5 + 0.5 * Math.cos(nowNanos / 1.0e9 * Math.PI * 1.6));
+		return 0.12f + 0.88f * phase;
+	}
+
+	private static int withCaretOpacity(int color, float opacity) {
+		int alpha = (int) ((color >>> 24) * opacity);
+		return (color & 0x00FFFFFF) | (alpha << 24);
+	}
+
+	private void drawCaret(imgui.ImDrawList draw, LuaPersonalizationSettings settings, Row row, int cursor, float x, float y, int color) {
+		float cx = x + advance(row, cursor), cw = Math.max(1, settings.cursorWidth);
 		switch (settings.cursorShape) {
 			case BAR -> draw.addRectFilled(cx, y, cx + cw, y + lineHeight - 2, color);
 			case UNDERLINE -> draw.addRectFilled(cx, y + lineHeight - 3, cx + glyph('M') * settings.cellWidth, y + lineHeight - 1, color);
@@ -931,6 +986,8 @@ final class NativeCodeArea {
 		int key = event.key();
 		if (key >= GLFW.GLFW_KEY_LEFT_SHIFT && key <= GLFW.GLFW_KEY_RIGHT_SUPER) return false;
 		boolean ctrl = event.hasControlDown(), shift = event.hasShiftDown(), alt = (event.modifiers() & GLFW.GLFW_MOD_ALT) != 0;
+		if (ctrl && (key == GLFW.GLFW_KEY_S || key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER)
+				|| key == GLFW.GLFW_KEY_F5) return false;
 		if (ctrl && !shift && key == GLFW.GLFW_KEY_F) { find(); return true; }
 		if (ctrl && !shift && key == GLFW.GLFW_KEY_H) { findAndReplace(); return true; }
 		if (ctrl && !shift && key == GLFW.GLFW_KEY_G) { goToLine(); return true; }

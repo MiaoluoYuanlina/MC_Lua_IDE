@@ -3,6 +3,7 @@ package wiki.ica.xiaomiao.mcluaide.client;
 import imgui.ImGui;
 import imgui.extension.texteditor.TextEditor;
 import imgui.extension.texteditor.TextEditorLanguage;
+import imgui.flag.ImGuiHoveredFlags;
 import imgui.flag.ImGuiTabItemFlags;
 import imgui.type.ImBoolean;
 import imgui.type.ImFloat;
@@ -24,6 +25,7 @@ import java.util.function.Consumer;
 
 import static wiki.ica.xiaomiao.mcluaide.client.FileDocumentFormats.*;
 import static wiki.ica.xiaomiao.mcluaide.network.LuaFileTransfer.Scope;
+import static wiki.ica.xiaomiao.mcluaide.network.LuaCollaboration.Kind.HOST;
 
 final class FileDocumentsPanel implements AutoCloseable {
 	static final String ID = "NATIVE_FILE_EDITOR";
@@ -33,7 +35,9 @@ final class FileDocumentsPanel implements AutoCloseable {
 	private final FileVideoPreview video = new FileVideoPreview();
 	private final ExecutorService jobs = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("mc-lua-file-editor").factory());
 	private Document active, select, closePending;
+	private Document collaborationHovered;
 	private boolean closed;
+	private long collaborationStateRevision = -1;
 	private String status = "";
 
 	FileDocumentsPanel(Runnable show) { this.show = show; }
@@ -68,7 +72,17 @@ final class FileDocumentsPanel implements AutoCloseable {
 		});
 	}
 
-	void draw() {
+	void beginFrame() { collaborationHovered = null; }
+
+	boolean dismissCollaboration() {
+		if (collaborationHovered == null || collaborationHovered.collaborationHighlight == null) return false;
+		CollaborationClient.dismiss(HOST, collaborationHovered.path, collaborationHovered.collaborationRevision);
+		collaborationHovered.collaborationHighlight = null;
+		collaborationHovered = null;
+		return true;
+	}
+
+	void draw(LuaPersonalizationSettings personalization) {
 		if (documents.isEmpty()) { ImGui.textDisabled(status.isEmpty() ? "在服务器文件管理器中双击文件打开" : status); return; }
 		if (!status.isEmpty()) ImGui.textWrapped(status);
 		if (ImGui.beginTabBar("managed-file-tabs")) {
@@ -80,7 +94,7 @@ final class FileDocumentsPanel implements AutoCloseable {
 					if (active != document) stopMedia();
 					active = document;
 					if (select == document) select = null;
-					drawDocument(document);
+					drawDocument(document, personalization);
 					ImGui.endTabItem();
 				}
 				if (!open.get() && !document.saving) {
@@ -103,11 +117,11 @@ final class FileDocumentsPanel implements AutoCloseable {
 		}
 	}
 
-	private void drawDocument(Document document) {
+	private void drawDocument(Document document, LuaPersonalizationSettings personalization) {
 		if (document.local == null) { ImGui.textWrapped(document.status); return; }
-		if (ImGui.button("打开方式…") && !document.dirty()) document.choose = !document.choose;
+		if (ImGui.button("打开方式…") && !document.dirty() && !document.remoteLoading) document.choose = !document.choose;
 		ImGui.sameLine();
-		ImGui.beginDisabled(document.saving || !document.dirty());
+		ImGui.beginDisabled(document.saving || document.remoteLoading || document.conflict != null || !document.dirty());
 		if (ImGui.button("保存")) save(document, false);
 		ImGui.endDisabled();
 		if (!document.status.isEmpty()) ImGui.textWrapped(document.status);
@@ -118,9 +132,24 @@ final class FileDocumentsPanel implements AutoCloseable {
 		switch (document.type) {
 			case TEXT -> {
 				if (document.editor == null) break;
+				if (document.conflict != null) {
+					ImGui.textWrapped(LuaUiText.text("服务器与本地修改重叠，已保留本地草稿。", "Local and server edits overlap. Your draft has been kept."));
+					if (ImGui.smallButton(LuaUiText.text("采用服务器版本", "Use server version")))
+						applyRemote(document, document.conflict, document.conflict.source(), document.conflictAuthor, document.saved);
+					ImGui.sameLine();
+					if (ImGui.smallButton(LuaUiText.text("保留我的版本", "Keep my version")))
+						applyRemote(document, document.conflict, document.current, "", document.current);
+				}
 				ImGui.textDisabled(document.text.encoding().displayName());
 				ImGuiIdeRuntime.pushEditorFont(17);
-				document.editor.render("file-text", -1, Math.max(32, ImGui.getContentRegionAvailY()), false);
+				ImGui.beginChild("collaboration_file_text", 0, Math.max(32, ImGui.getContentRegionAvailY()));
+				int color = document.collaborationHighlight == null ? personalization.collaborationColor
+						: CollaborationColors.background(document.collaborationHighlight.author(), personalization.collaborationColor);
+				document.syncCollaborationMarkers(NativeUi.rgba(color));
+				document.editor.render("file-text", -1, -1, false);
+				if (document.collaborationHighlight != null && ImGui.isWindowHovered(ImGuiHoveredFlags.ChildWindows))
+					collaborationHovered = document;
+				ImGui.endChild();
 				ImGui.popFont();
 				document.capture();
 			}
@@ -258,9 +287,13 @@ final class FileDocumentsPanel implements AutoCloseable {
 
 	private CompletableFuture<Void> save(Document document, boolean close) {
 		document.capture();
-		if (document.saving) return document.saveTask;
+		if (document.saving) return document.saveTask.thenCompose(ignored -> save(document, close));
+		if (document.remoteLoading || document.conflict != null)
+			return CompletableFuture.failedFuture(new IllegalStateException("请先处理协作更新"));
 		if (!document.dirty()) return CompletableFuture.completedFuture(null);
 		document.saving = true;
+		document.collaborationAttempt = document.textRevision;
+		document.nextCollaborationSave = System.nanoTime() + CollaborationClient.SAVE_INTERVAL;
 		String copy = document.current;
 		var pixels = document.image != null && document.image.editable() ? document.canvas.document().composite() : null;
 		long revision = pixels == null ? -1 : document.canvas.document().recoveryRevision();
@@ -283,6 +316,78 @@ final class FileDocumentsPanel implements AutoCloseable {
 			if (close && !document.dirty()) remove(document);
 		});
 		return document.saveTask;
+	}
+
+	void tickCollaboration() {
+		if (!CollaborationClient.enabled()) return;
+		if (collaborationStateRevision != CollaborationClient.stateRevision()) {
+			collaborationStateRevision = CollaborationClient.stateRevision();
+			for (var document : documents.values()) document.collaborationAttempt = -1;
+		}
+		long now = System.nanoTime();
+		for (Document document : List.copyOf(documents.values())) {
+			if (document.editor == null || document.saving || document.remoteLoading || document.choose) continue;
+			document.capture();
+			var update = CollaborationClient.latest(HOST, document.path);
+			if (update != null && update.revision() > document.collaborationRevision) {
+				if (update.revision() != document.lastFetchRevision || now >= document.nextCollaborationFetch)
+					fetchRemote(document, update);
+				continue;
+			}
+			if (document.conflict == null && document.dirty() && now >= document.nextCollaborationSave
+					&& document.collaborationAttempt != document.textRevision) save(document, false);
+		}
+	}
+
+	private void fetchRemote(Document document, CollaborationClient.Update update) {
+		document.remoteLoading = true;
+		if (document.lastFetchRevision != update.revision()) document.failedFetches = 0;
+		document.lastFetchRevision = update.revision();
+		var encoding = document.text.encoding();
+		prepare(document, () -> {
+			Path temporary = Files.createTempFile(document.local.getParent(), "remote-", ".part");
+			try {
+				IdeFileTransfers.fetchFile(document.connection, Scope.HOST, document.path, temporary, ignored -> { });
+				var snapshot = text(temporary, encoding);
+				var hash = ManagedFiles.hash(temporary);
+				ManagedFiles.replace(temporary, document.local);
+				return new RemoteText(snapshot, hash);
+			} finally { Files.deleteIfExists(temporary); }
+		}, remote -> {
+			document.capture();
+			String author = update.authorAfter(document.collaborationRevision);
+			var latest = CollaborationClient.latest(HOST, document.path);
+			if (latest != null && latest.revision() > update.revision()) author = "";
+			document.collaborationRevision = update.revision();
+			String merged = CollaborationClient.merge(document.saved, document.current, remote.text().source());
+			document.text = remote.text();
+			document.hash = remote.hash();
+			if (merged == null) {
+				document.conflict = remote.text();
+				document.conflictAuthor = author;
+			} else applyRemote(document, remote.text(), merged, author, document.current);
+		}).whenComplete((ignored, error) -> {
+			document.remoteLoading = false;
+			if (error != null) {
+				document.nextCollaborationFetch = System.nanoTime() + CollaborationClient.SAVE_INTERVAL * 3;
+				if (++document.failedFetches >= 3) document.collaborationRevision = update.revision();
+			}
+		});
+	}
+
+	private static void applyRemote(Document document, Text base, String next, String author, String beforeHighlight) {
+		if (!next.equals(document.current)) {
+			var cursor = document.editor.getMainCursorPosition();
+			document.editor.setText(next);
+			document.editor.setCursor(cursor.line, cursor.column);
+			document.undo = document.editor.getUndoIndex();
+		}
+		document.saved = base.source();
+		document.current = next;
+		if (!beforeHighlight.equals(next))
+			document.collaborationHighlight = CollaborationHighlight.between(author, beforeHighlight, next);
+		document.conflict = null;
+		document.collaborationAttempt = -1;
 	}
 
 	boolean hasUnsaved() {
@@ -414,22 +519,48 @@ final class FileDocumentsPanel implements AutoCloseable {
 		final float[] color = new float[4];
 		Path local;
 		String hash, status = "", current = "", saved = "", hex = "";
+		String conflictAuthor = "";
+		CollaborationHighlight collaborationHighlight, displayedHighlight;
+		int displayedCollaborationColor;
 		Kind type = Kind.UNKNOWN;
 		Text text;
+		Text conflict;
 		TextEditor editor;
 		long undo, savedImage;
+		long textRevision, collaborationRevision, nextCollaborationSave, collaborationAttempt = -1;
+		long nextCollaborationFetch, lastFetchRevision;
+		int failedFetches;
 		Image image;
 		LuaResourcePngCanvas canvas;
 		Archive archive;
 		int generation;
-		boolean choose, saving, keepLocal, videoPlaying;
+		boolean choose, saving, keepLocal, videoPlaying, remoteLoading;
 		CompletableFuture<Void> saveTask;
 
 		Document(ClientPacketListener connection, String path, String name) {
 			this.connection = connection; this.path = path; this.name = name;
 		}
 		void capture() {
-			if (editor != null && undo != editor.getUndoIndex()) { undo = editor.getUndoIndex(); current = editor.getText(); }
+			if (editor != null && undo != editor.getUndoIndex()) {
+				undo = editor.getUndoIndex();
+				String next = editor.getText();
+				if (!next.equals(current)) {
+					textRevision++;
+					collaborationHighlight = null;
+				}
+				current = next;
+			}
+		}
+		void syncCollaborationMarkers(int color) {
+			if (displayedHighlight == collaborationHighlight
+					&& (collaborationHighlight == null || displayedCollaborationColor == color)) return;
+			editor.clearMarkers();
+			displayedHighlight = collaborationHighlight;
+			displayedCollaborationColor = color;
+			if (displayedHighlight == null) return;
+			String tooltip = CollaborationClient.tooltip(displayedHighlight.author());
+			for (int line = displayedHighlight.nextLine(0); line >= 0; line = displayedHighlight.nextLine(line + 1))
+				editor.addMarker(line, color, color, tooltip, tooltip);
 		}
 		boolean dirty() {
 			return !current.equals(saved) || image != null && image.editable() && canvas != null
@@ -439,7 +570,11 @@ final class FileDocumentsPanel implements AutoCloseable {
 			if (editor != null) editor.destroy();
 			if (canvas != null) canvas.close();
 			canvas = null; editor = null; image = null; text = null; archive = null; hex = "";
+			conflict = null;
+			collaborationHighlight = displayedHighlight = null;
 			current = saved = "";
 		}
 	}
+
+	private record RemoteText(Text text, String hash) { }
 }

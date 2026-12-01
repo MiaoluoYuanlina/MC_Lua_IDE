@@ -359,7 +359,7 @@ Minecraft.getInstance().execute(() -> McLuaIdeWindowApi.open("test_mod:script_to
 | `copyText(text)` | Copy to the system clipboard |
 | `close()` | Close your own window |
 
-`Context` belongs to the current IDE session — do not use it after `disposed()`. Do not depend on internal classes such as `LuaIdeScreen`, `ImGuiIdeScreen` or `DockSide`.
+`Context` belongs to the current IDE session and is valid until `disposed()`. Use the public API for editor and window access. Classes such as `ImGuiIdeScreen` and `DockSide` are internal.
 
 ### 5.5 Lifecycle
 

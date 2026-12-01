@@ -68,7 +68,7 @@ final class ServerFileTransferService {
 			release(player);
 			return CompletableFuture.failedFuture(new IOException("文件请求过多，请稍后重试"));
 		}
-		boolean hostAllowed = HOST_ACCESS.contains(server) || server.isSingleplayerOwner(player.nameAndId());
+		boolean hostAllowed = hostAllowed(server, player);
 		return CompletableFuture.supplyAsync(() -> {
 			try {
 				var request = JSON.fromJson(payload.body(), LuaFileTransfer.Request.class);
@@ -78,6 +78,10 @@ final class ServerFileTransferService {
 				throw new CompletionException(error);
 			} finally { release(player); }
 		}, IO);
+	}
+
+	static boolean hostAllowed(MinecraftServer server, ServerPlayer player) {
+		return HOST_ACCESS.contains(server) || server.isSingleplayerOwner(player.nameAndId());
 	}
 
 	private static void release(ServerPlayer player) {
@@ -147,6 +151,8 @@ final class ServerFileTransferService {
 						try {
 							session.finish();
 							audit(player, "uploaded", session.path);
+							if (session.editHash != null)
+								server.execute(() -> LuaCollaborationService.hostChanged(server, player, session.path));
 						} finally { close(SESSIONS.remove(player)); }
 						yield "";
 					}
@@ -316,8 +322,10 @@ final class ServerFileTransferService {
 			channel.close();
 			if (editHash == null) Files.move(temp, path);
 			else {
-				ManagedFiles.requireHash(path, editHash);
-				ManagedFiles.replace(temp, path);
+				synchronized (LuaCollaborationService.CHECKED_WRITES) {
+					ManagedFiles.requireHash(path, editHash);
+					ManagedFiles.replace(temp, path);
+				}
 			}
 		}
 
